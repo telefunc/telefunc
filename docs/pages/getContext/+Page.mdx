@@ -4,7 +4,7 @@ import { Link } from '@gemstack/docpress'
 
 Read what your server knows about the current call, most often who's signed in:
 
-```ts
+```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
@@ -13,11 +13,22 @@ import { Abort, getContext } from 'telefunc'
 export async function onLoad() {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await Todo.findMany({ userId: user.id })
+  return await db.todos.list({ userId: user.id })
 }
 ```
 
-Your server provides the context for each request. See <Link href="/authentication" />.
+## Provide
+
+Pass the context with each request:
+
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+const response = await telefunc.serve({ request, context: { user } })
+```
+
+To get the current user, see <Link href="/authentication" />.
 
 ## Types{#typescript}
 
@@ -37,19 +48,22 @@ declare global {
 export {}
 ```
 
-For one call only, pass the type to it: `getContext<{ user: User }>()`.
+For a single call, specify the type directly: `getContext<{ user: User }>()`.
 
 ## Where you can call it{#access}
 
-In the telefunction and the helpers it calls. For a function you return or a listener, read it first and keep it in a variable.
+You can call `getContext()` in a telefunction and its helpers, even after `await` on Node.js, Bun and Cloudflare Workers.
 
-On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
+Outside a call or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>, it throws. For a listener or a function you return, read the context in the telefunction and keep what you need in a variable.
+
+> On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
 ## Calls your server makes{#server-calls}
 
 Your server calls a telefunction itself while it renders a page, or in a test. Give that call its context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
-```ts
+```ts ts-only
+// render.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
@@ -58,20 +72,20 @@ import { onLoad } from './TodoList.telefunc'
 const todos = await provideTelefuncContext({ user }, () => onLoad())
 ```
 
-## What's always there
+## Calls from the browser
 
 | Property | What it is |
 |---|---|
-| `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="/onClose#context-onclose" />. |
-| `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="/onClose#context-signal" />. |
+| `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="#onclose" />. |
+| `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="#signal" />. |
 | `close()` | Closes everything this call returned. See <Link href="#close" />. |
-| `abort(value?)` | Does the same as a hard stop, with a reason. See <Link href="#abort" />. |
+| `abort(value?)` | Stops the call immediately and sends the reason to the page. See <Link href="#abort" />. |
 
 ## `close()`
 
 Close everything the telefunction returned to this page: rooms, documents, channels, streams and functions. You can call it at any time, also long after the telefunction returned:
 
-```ts
+```ts ts-only
 // Auction.telefunc.ts
 // Environment: server
 
@@ -88,28 +102,35 @@ export async function onOpenAuction(auctionId: string) {
 }
 ```
 
-It's a normal end. What you already sent still arrives, also the promises and files that aren't finished yet, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed. Await it only after the telefunction returned, for example in a callback as above.
+The page still receives pending promises and files. Its `room.onClose()` callback gets `null`.
+
+> The promise from `close()` resolves once everything has closed. Wait for it only after the telefunction has returned.
 
 Other pages stay connected. To close a room for everyone, use <Link href="/room-methods">`Room.close()`</Link>.
 
 ## `abort()`
 
-A hard stop, with a reason for the page. The page gets the same as with <Link href="/Abort">`throw Abort(value)`</Link>, and you can call it later, from anywhere on your server:
+You can stop a call from anywhere on your server. The page gets the same error as with <Link href="/Abort">`throw Abort(value)`</Link>:
 
-```ts
+```ts ts-only
 // Auction.telefunc.ts
 // Environment: server
 
-export async function onOpenAuction(auctionId: string) {
-  const user = getSignedInUser()
-  const { abort, onClose } = getContext()
-  const stopWatching = onBan(user.id, () => abort('banned')) // [!code highlight]
-  onClose(stopWatching)
-  // …
-}
+// Inside onOpenAuction()
+const user = getSignedInUser()
+const { abort, onClose } = getContext()
+onClose(onBan(user.id, () => abort('banned'))) // [!code highlight]
 ```
 
 On the page, `room.onClose(err)` gets an `Abort` with `'banned'` in `err.abortValue`.
+
+## `onClose()`
+
+Use <Link href="/onClose#context-onclose">`onClose()`</Link> to unsubscribe when the last stream of the call closes.
+
+## `signal`
+
+Pass <Link href="/onClose#context-signal">`signal`</Link> to `fetch()` to cancel it at the same time.
 
 ## See also
 

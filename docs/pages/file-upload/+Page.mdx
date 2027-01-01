@@ -1,16 +1,20 @@
 import { Link } from '@gemstack/docpress'
 
-A file is an argument like any other. Pass the [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) your user picked, or any [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob): one, several, or next to other arguments.
+Pass a [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) or [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) to a telefunction like any other argument.
 
 ## Upload a file
 
-Create a folder in the root of your app:
+```ts ts-only
+// FileUpload.ts
+// Environment: client
 
-```bash
-mkdir uploads
+import { onUpload } from './FileUpload.telefunc'
+
+const file = input.files?.[0] // From <input type="file">
+if (file) await onUpload(file)
 ```
 
-Save each file as it arrives:
+On Node.js, create an `uploads` folder and save the file as it arrives:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -19,195 +23,95 @@ Save each file as it arrives:
 import { writeFile } from 'node:fs/promises'
 
 export async function onUpload(file: File) {
-  // Choose the file name yourself: `file.name` comes from the browser
-  const path = `./uploads/${crypto.randomUUID()}`
-  await writeFile(path, file.stream())
-  return file.name
+  // Choose your own name. The browser supplies file.name.
+  await writeFile(`./uploads/${crypto.randomUUID()}`, file.stream())
 }
 ```
-
-```tsx
-// FileUpload.tsx
-// Environment: client
-
-'use client' // Only in Next.js
-
-import { useState } from 'react'
-import { onUpload } from './FileUpload.telefunc'
-
-export function FileUpload() {
-  const [uploaded, setUploaded] = useState('')
-
-  async function upload(form: FormData) {
-    const file = form.get('file')
-    if (file instanceof File) setUploaded(await onUpload(file))
-  }
-
-  return (
-    <form action={upload}>
-      <input name="file" type="file" required />
-      <button>Upload</button>
-      {uploaded && <output>Saved {uploaded}</output>}
-    </form>
-  )
-}
-```
-
-Import `{ FileUpload }` from `./FileUpload` and render `<FileUpload />` on your page.
-
-Pick a file and click **Upload**. You'll see **Saved** and its name.
-
-For a small file, you can also read it all at once with `await file.text()` or `await file.arrayBuffer()`.
 
 ## Show the progress
 
-Pass a <Link href="/stream#callback">callback</Link>, and call it as you read:
+Pass a <Link href="/stream#callback">callback</Link> to tell the page how many bytes you've saved:
 
 ```ts ts-only
 // Upload.telefunc.ts
 // Environment: server
 
-import { open } from 'node:fs/promises'
-
-export async function onUpload(file: File, onProgress: (percent: number) => void) {
-  const target = await open(`./uploads/${crypto.randomUUID()}`, 'w')
-  let loaded = 0
-  try {
-    for await (const chunk of file.stream()) {
-      await target.appendFile(chunk)
-      loaded += chunk.byteLength
-      onProgress(Math.round((loaded / file.size) * 100))
-    }
-  } finally {
-    await target.close()
+export async function onUpload(file: File, onProgress: (bytes: number) => void) {
+  const id = crypto.randomUUID()
+  let saved = 0
+  for await (const chunk of file.stream()) {
+    await appendToFile(id, chunk)
+    saved += chunk.byteLength
+    await onProgress(saved)
   }
-  return loaded
 }
 ```
 
-```tsx
-// Upload.tsx
+```ts ts-only
+// Upload.ts
 // Environment: client
 
-'use client' // Only in Next.js
-
-import { useState } from 'react'
-import { onUpload } from './Upload.telefunc'
-
-export function Upload() {
-  const [percent, setPercent] = useState(0)
-  const [bytes, setBytes] = useState(0)
-
-  async function upload(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    if (file) setBytes(await onUpload(file, setPercent))
-  }
-  return (
-    <>
-      <input type="file" onChange={upload} />
-      <progress value={percent} max={100} />
-      <output>{bytes} bytes saved</output>
-    </>
-  )
-}
+await onUpload(file, (saved) => showProgress(saved, file.size))
 ```
-
-Render `<Upload />` and pick a file. The progress bar fills and the page shows how many bytes you saved.
 
 ## Upload several files
 
-Add this function next to the first `onUpload()`:
+You can mix files with other arguments, or pass an array:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
 // Environment: server
 
 export async function onUploadPhotos(photos: File[]) {
-  return await Promise.all(photos.map((photo) => onUpload(photo)))
+  for (const photo of photos) await onUpload(photo)
 }
 ```
 
-Replace the first form to let people choose several files:
-
-```tsx
-// FileUpload.tsx
+```ts ts-only
+// FileUpload.ts
 // Environment: client
 
-'use client' // Only in Next.js
-
-import { useState } from 'react'
-import { onUploadPhotos } from './FileUpload.telefunc'
-
-export function FileUpload() {
-  const [uploaded, setUploaded] = useState<string[]>([])
-
-  async function upload(form: FormData) {
-    const photos = form.getAll('file').filter((file) => file instanceof File)
-    setUploaded(await onUploadPhotos(photos))
-  }
-
-  return (
-    <form action={upload}>
-      <input name="file" type="file" multiple required />
-      <button>Upload</button>
-      {uploaded.length > 0 && <output>Saved {uploaded.join(', ')}</output>}
-    </form>
-  )
-}
+await onUploadPhotos(Array.from(input.files ?? [])) // <input type="file" multiple>
 ```
 
-Choose two files and click **Upload**. Both names appear next to the button.
+## Reading strategies
 
-{/*
-TODO/after-merge: remove & update TO-DO
-TO-DO/eventually: resurrect this section once we implemented graceful cancelation
-https://github.com/telefunc/telefunc/pull/406#issuecomment-4836969446
+| Method | When to use it |
+|---|---|
+| `file.stream()` | Write a large file to disk or S3 one chunk at a time |
+| `await file.text()` | Read the whole file as text |
+| `await file.arrayBuffer()` | Read all the bytes into memory |
 
-Cancelling
+## How it works
 
-You can cancel a file upload at any time with <Link href="/close">`close()`</Link>. You can then use the <Link href="/onClose">`onClose()` hook</Link> (server-side) to clear resources.
+Telefunc reads the file from the request as you ask for each chunk. With `file.stream()` your server can start writing before the whole file arrives.
 
-```tsx
-// Upload.tsx
-// Environment: client
+## Limitations
 
-import { close } from 'telefunc/client'
-import { onUpload } from './Upload.telefunc'
+### One-shot reads
 
-const call = onUpload(file)
-cancelButton.onclick = () => close(call) // cancel the upload
-```
+You can read an uploaded file only once. To use its contents twice, keep the result of `text()` or `arrayBuffer()`.
 
-To release resources:
+### Read in order
 
-```ts
-// Upload.telefunc.ts
-// Environment: server
+Read the files in the order you sent them. If you skip a file, Telefunc discards its bytes. You can also start the reads together with `Promise.all()`.
 
-import { getContext } from 'telefunc'
-import fs from 'node:fs'
+## Streaming strategies
 
-export async function onUpload(file: File) => void) {
-  const context = getContext()
-  const dest = fs.createWriteStream(`./uploads/${file.name}`)
+| What you're sending | What to use |
+|---|---|
+| A photo, a video file or a CSV | `File` or `Blob` |
+| A continuous feed, such as live audio | A <Link href="/stream#readable-stream">`ReadableStream`</Link> argument |
+| Individual frames | <Link href="/channel#binary-data">`channel.sendBinary()`</Link>. Await each send for backpressure. |
+| The same frames to several people | <Link href="/channel#broadcastchannel-methods">`channel.publishBinary()`</Link> on a broadcast channel |
 
-  context.onClose(() => {
-    // Close the file
-    dest.destroy()
-    // Discard the partial write
-    fs.rm(`./uploads/${file.name}`, { force: true }, () => {})
-  })
+## Error handling
 
-  for await (const chunk of file.stream()) {
-    dest.write(chunk)
-  }
-  dest.end()
-}
-```
+An upload can fail while you're reading it. See <Link href="/stream#error-handling" />.
 
-A stream that you pipe somewhere (`file.stream().pipeTo(dest)`) is cancelled for you. Use `onClose()` for a temporary file or a database transaction.
+### Cancelling
 
-*/}
+To stop an upload in progress, pass the pending call to <Link href="/close#abort">`abort()`</Link>. Use <Link href="/onClose">`onClose()`</Link> on your server to clean up temporary files.
 
 ## See also
 

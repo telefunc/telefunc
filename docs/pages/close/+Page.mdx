@@ -2,38 +2,35 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-A stream closes by itself when it's done, and when the visitor leaves. To close it earlier, for example when a component goes away, call `close()`:
+Use `close()` to end a stream early, for example when someone leaves a chat:
 
-```tsx
-// Chat.tsx
+```ts ts-only
+// Chat.ts
 // Environment: client
 
-'use client' // Only in Next.js
-
-import { useEffect, useState } from 'react'
 import { close } from 'telefunc/client'
 import { onChat } from './Chat.telefunc'
 
-function Chat() {
-  const [messages, setMessages] = useState<string[]>([])
-
-  useEffect(() => {
-    const chat = onChat()
-    chat.then(({ channel }) => {
-      channel.listen((message) => setMessages((all) => [...all, message]))
-    })
-    return () => void close(chat)
-  }, [])
-
-  return <ul>{messages.map((message, i) => <li key={i}>{message}</li>)}</ul>
-}
+const chat = onChat()
+leaveButton.onclick = () => close(chat)
+const { channel } = await chat
+channel.listen((message) => showMessage(message))
 ```
 
-## `close()`
+## When to close
 
-Pass the call itself, as in `close(chat)` above. Telefunc waits for the response and closes the resources in it, including those in plain objects and arrays. You can also pass the result or a single resource. What's already on its way still arrives.
+A stream closes when it finishes or the visitor leaves the page. The browser can also release a stream you stop using, but that can take a while. If a component listens to a stream, close it when the component unmounts.
 
-```ts
+## How to close
+
+Use `close()` to let pending messages arrive, or `abort()` to stop immediately.
+
+### `close()`
+
+Pass the call itself, as in `close(chat)` above. Telefunc waits for the response and closes the resources in it, including those in plain objects and arrays. You can also pass the result or a single resource.
+
+```ts ts-only
+// Board.ts
 // Environment: client
 
 import { close } from 'telefunc/client'
@@ -43,11 +40,12 @@ await close(board.notes) // Only the document
 // Or call close(board) to close the room and the document together
 ```
 
-## `abort()`
+### `abort()`
 
 To stop at once, pass the call itself. If it's still pending, it rejects with an `Abort` error. If it already returned, what you're still reading from it rejects:
 
-```ts
+```ts ts-only
+// Dashboard.ts
 // Environment: client
 
 import { Abort, abort } from 'telefunc/client'
@@ -57,8 +55,7 @@ const call = onLoadDashboard()
 cancelButton.onclick = () => abort(call)
 
 try {
-  const { name, report } = await call
-  showTitle(name)
+  const { report } = await call
   showReport(await report)
 } catch (err) {
   if (!(err instanceof Abort)) throw err
@@ -67,14 +64,15 @@ try {
 
 If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { signal })`</Link>.
 
-## Close one of them
+### Close one of them
 
 | What you have | How to close it |
 |---|---|
 | An `async function*` | `break` out of the `for await` loop, or call `gen.return(undefined)` |
 | A `ReadableStream` | `reader.cancel()` |
-| A <Link href="/channel#channel-methods">channel</Link> | `channel.close()`, or `channel.abort(value?)` to stop at once |
+| A <Link href="/channel#channel-methods">channel</Link> on either side | `channel.close()`, or `channel.abort(value?)` to stop at once |
 | Your participant in a <Link href="/room">room</Link> | `me.leave()` |
+| A <Link href="/file-download">download</Link> | `download.cancel()` |
 
 To close everything from your server, use <Link href="/getContext#close">`getContext().close()`</Link>.
 

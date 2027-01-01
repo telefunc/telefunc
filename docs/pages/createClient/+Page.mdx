@@ -3,53 +3,11 @@ import './options.css'
 
 **Environment**: server & client.
 
-Call the functions of <Link href="/start/object">your own server</Link>. Your editor knows their names, arguments and results:
+Call the functions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support.
+
+## Setup
 
 ```ts ts-only
-// Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server/telefunctions'
-
-const api = createClient<Telefunctions>()
-
-const todos = await api.onNewTodo('Buy milk')
-console.log(todos)
-```
-
-It works in a browser, in a React Native app, <Link href="#server-side-rendering">while your server renders a page</Link>, and <Link href="#call-another-server">from one server to another</Link>.
-
-Your website and mobile app can call the same telefunctions. If they need different data, give each app its own telefunctions and <Link href="/best-practices#share-code-between-functions-not-functions-between-screens">share the code they call</Link>.
-
-## Options
-
-```ts
-// Environment: server & client
-
-import { createClient } from 'telefunc/client'
-
-const api = createClient<Telefunctions>({
-  url: 'https://api.example.com/_telefunc',
-  headers: { Authorization: `Bearer ${token}` },
-  fetch: customFetch
-})
-```
-
-<div className="client-options">
-
-| Option | Type | Description |
-|---|---|---|
-| `url` | `string` | The URL of your Telefunc server: a pathname or a full URL. Default: `'/_telefunc'`. |
-| `headers` | `Record<string, string>` | HTTP headers sent with every call, such as `Authorization`. |
-| `fetch` | `typeof fetch` | The function that sends the HTTP requests. Default: the global `fetch()`. |
-
-</div>
-
-## Server-side rendering
-
-When your server renders pages, share one client between your server and your components:
-
-```ts
 // api.ts
 // Environment: server & client
 
@@ -59,52 +17,81 @@ import type { Telefunctions } from './server/telefunctions'
 export const api = createClient<Telefunctions>()
 ```
 
-Bind it to your telefunctions, so that its calls on your server run them directly:
+```ts ts-only
+// TodoList.ts
+// Environment: client
 
-```ts
+import { api } from './api'
+
+const todos = await api.onNewTodo('Buy milk')
+render(todos)
+```
+
+✅ Your editor knows the names, arguments and results of your telefunctions.<br />
+✅ Your website and mobile app can use the same client.<br />
+✅ You can also call your functions <Link href="#server-side-rendering">while rendering a page</Link> or <Link href="#call-another-server">from another server</Link>.
+
+For the server setup, see <Link href="/start/object" />. If your apps need different data, give each its own telefunctions and <Link href="/best-practices#share-code-between-functions-not-functions-between-screens">share the code they call</Link>.
+
+## Options
+
+```ts ts-only
+// api.ts
+// Environment: server & client
+
+export const api = createClient<Telefunctions>({
+  url: 'https://api.example.com/_telefunc',
+  headers: { Authorization: `Bearer ${token}` },
+  fetch: customFetch,
+})
+```
+
+<div className="client-options">
+
+| Option | Type | Description |
+|---|---|---|
+| `url` | `string` | A pathname or full URL. Default: `'/_telefunc'`. |
+| `headers` | `Record<string, string>` | HTTP headers sent with every call. |
+| `fetch` | `typeof fetch` | Sends the HTTP requests. Default: the global `fetch()`. |
+
+</div>
+
+> In <Link href="/react-native">React Native</Link>, pass the full URL of your server.
+
+## Server-side rendering
+
+Share `api` with your server and pass it to `new Telefunc()`:
+
+```ts ts-only
 // server/index.ts
 // Environment: server
 
-import { Hono } from 'hono'
-import { serve } from '@hono/node-server'
-import { provideTelefuncContext } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
+import { provideTelefuncContext } from 'telefunc'
 import { api } from '../api'
 import { telefunctions } from './telefunctions'
-import { getUser } from './auth'
-import { renderPage } from './renderPage'
 
-const app = new Hono()
 const telefunc = new Telefunc({ telefunctions, client: api })
-
-app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw.headers)
-  return provideTelefuncContext({ user }, next)
-})
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-
-app.get('/', async (c) => {
-  // Runs onLoad() directly, without HTTP
-  const todos = await api.onLoad()
-  return c.html(renderPage(todos))
-})
-
-serve({ fetch: app.fetch, port: 3000 })
 ```
 
-In the browser, the same `api` calls your server over HTTP. Either way, your telefunctions read the `user` with <Link href="/getContext">`getContext()`</Link>.
+When you render a page, give the call its <Link href="/provideTelefuncContext">context</Link>:
 
-For Deno and Cloudflare Workers, see <Link href="/provideTelefuncContext#middleware" />.
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+const todos = await provideTelefuncContext({ user }, () => api.onLoad())
+```
+
+On your server, `api.onLoad()` runs directly, without HTTP or JSON serialization. In the browser it calls your server over HTTP. Either way, <Link href="/shield">`shield()`</Link> checks the arguments and <Link href="/getContext">`getContext()`</Link> gives you the user.
+
+> For a client you bind to your server, use a pathname such as `'/_telefunc'`.
 
 ## Call another server
 
-Pass the full URL of the other server, and the headers it expects:
+On Node.js, Bun, Deno or Cloudflare Workers, pass the other server's full URL and the headers it expects:
 
-```ts
+```ts ts-only
 // server/billing.ts
 // Environment: server
 
@@ -113,43 +100,44 @@ import type { Telefunctions } from '../../billing/server/telefunctions'
 
 export const billing = createClient<Telefunctions>({
   url: 'https://billing.example.com/_telefunc',
-  headers: { Authorization: `Bearer ${process.env.BILLING_TOKEN}` }
+  headers: { Authorization: `Bearer ${token}` },
 })
 
 const invoice = await billing.createInvoice(orderId)
 ```
 
-On Cloudflare, call another Worker through its [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/):
+On Cloudflare, pass the `fetch` of your [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/):
 
-```ts
+```ts ts-only
 // worker.ts
 // Environment: server
 
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from '../auth/server/telefunctions'
+const auth = createClient<AuthFunctions>({
+  url: 'https://auth.internal/_telefunc', // A service binding needs a full URL
+  fetch: env.AUTH.fetch.bind(env.AUTH),
+})
+const user = await auth.getUser(token)
+```
 
-export default {
-  async fetch(request: Request, env: Env) {
-    const auth = createClient<Telefunctions>({
-      // A service binding needs a full URL
-      url: 'https://auth.internal/_telefunc',
-      fetch: env.AUTH.fetch.bind(env.AUTH)
-    })
-    const user = await auth.getUser(request.headers.get('authorization') ?? '')
-    // ...
-  }
+Set up the binding in `wrangler.jsonc`:
+
+```jsonc
+// wrangler.jsonc
+{
+  "services": [{ "binding": "AUTH", "service": "auth-worker" }]
 }
 ```
 
-```ts ts-only
-// cloudflare.config.ts
+## Several servers
 
-worker: {
-  // ...
-  env: {
-    AUTH: bindings.worker({ worker: 'auth-worker' }),
-  },
-}
+Create one client per server. Each has its own URL, headers and `fetch`. You can also serve two sets of telefunctions on the same server. Route each path to its own <Link href="/Telefunc">`Telefunc` instance</Link>:
+
+```ts ts-only
+// api.ts
+// Environment: client
+
+export const shop = createClient<ShopFunctions>({ url: '/shop' })
+export const billing = createClient<BillingFunctions>({ url: '/billing' })
 ```
 
 ## See also

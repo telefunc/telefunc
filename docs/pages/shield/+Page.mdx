@@ -1,8 +1,8 @@
-import { Link, Tabs } from '@gemstack/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Check the arguments of a telefunction before it runs. Pass a schema from any [Standard Schema](https://standardschema.dev) library, such as [Zod](https://zod.dev), [Valibot](https://valibot.dev) or [ArkType](https://arktype.io):
+Check the arguments of a telefunction before it runs. Use a [Standard Schema](https://standardschema.dev) library such as [Zod](https://zod.dev) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -11,20 +11,14 @@ Check the arguments of a telefunction before it runs. Pass a schema from any [St
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-const Text = z.string().trim().min(1, 'Write something first.')
+const Text = z.string().trim().min(1)
 
-export const onNewTodo = shield(Text, async (text) => {
-  return { text }
-})
-```
-
-The schema determines the argument type. For several arguments, pass one schema for each:
-
-```ts ts-only
 export const onRename = shield(z.int(), Text, async (id, text) => {
-  // `id` is a number, `text` is a string
+  await db.todos.update(id, { text })
 })
 ```
+
+Pass one schema per argument. TypeScript infers the types, and your function gets the parsed values. For example, `onRename(1, ' Buy milk ')` saves `'Buy milk'`.
 
 ## A form with several fields{#one-message-for-each-field}
 
@@ -45,10 +39,12 @@ export const User = z.object({
 In the browser, get the messages of each field:
 
 ```ts ts-only
+// SignUp.ts
+// Environment: client
+
 const result = User.safeParse({ name: 'Alice', email: 'alice' })
 if (!result.success) {
-  const { fieldErrors } = z.flattenError(result.error)
-  console.log(fieldErrors) // { email: ['Enter a valid email address.'] }
+  showErrors(z.flattenError(result.error).fieldErrors) // { email: ['Enter a valid email address.'] }
 }
 ```
 
@@ -61,29 +57,32 @@ Add it to the schema on your server:
 // Environment: server
 
 import { shield } from 'telefunc'
-import { createUser, isNameFree } from './database'
 import { User } from './User'
 
 const NewUser = User.extend({
   name: User.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
 })
 
-export const onSignUp = shield(NewUser, async ({ name, email }) => {
-  await createUser({ name, email })
+export const onSignUp = shield(NewUser, async (user) => {
+  await db.users.insert(user)
 })
 ```
 
-Show its message in the browser:
+## Validation errors
+
+If the schema rejects an argument, the page gets a `ShieldValidationError`:
 
 ```ts ts-only
+// SignUp.ts
+// Environment: client
+
 import { ShieldValidationError } from 'telefunc/client'
-import { onSignUp } from './SignUp.telefunc'
 
 try {
   await onSignUp({ name: 'Alice', email: 'alice@example.com' })
 } catch (err) {
   if (!(err instanceof ShieldValidationError)) throw err
-  console.log(err.issues)
+  showIssues(err.issues)
   // [{ argument: 0, path: ['name'], message: 'This name is taken.' }]
 }
 ```
@@ -92,31 +91,20 @@ Each issue tells you which argument (starting at zero) and which field the schem
 
 ## Other schema libraries
 
-<Tabs choice={'schemas'} />
+You can also use [Valibot](https://valibot.dev) or [ArkType](https://arktype.io). Pass either schema to `shield()`:
 
-:::Choice{#Zod}
 ```ts ts-only
-import { z } from 'zod'
+// Text.ts
+// Environment: server & client
 
-const Text = z.string().trim().min(1).max(200)
-```
-:::
-
-:::Choice{#Valibot}
-```ts ts-only
 import * as v from 'valibot'
-
-const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
-```
-:::
-
-:::Choice{#ArkType}
-```ts ts-only
 import { type } from 'arktype'
 
-const Text = type('string.trim').to('1 <= string <= 200')
+// Valibot
+const ValibotText = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+// ArkType
+const ArkText = type('string.trim').to('1 <= string <= 200')
 ```
-:::
 
 ## Without a schema{#typescript-automatic}
 
@@ -133,13 +121,18 @@ export async function onGreet({ name }: { name: string }) {
 
 `onGreet({ name: 42 })` fails with a `ShieldValidationError`, and your <Link href="/config#log">server log</Link> says which argument is wrong. What a page sends through callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels is checked too.
 
-Fields that the type doesn't declare are left out. A type of `any` lets the caller choose the value.
+✅ The checks also run when you call the function directly on your server.<br />
+✅ Telefunc leaves out undeclared fields and refuses `NaN`, infinite numbers and invalid dates.
 
-<Link href="/start/object">Without a plugin</Link>, or in JavaScript, use `shield()`: a page can't pass arguments to a function that has no checks.
+Values typed as `any` go unchecked.
 
-### When a type depends on another argument
+<Link href="/start/object">Without a plugin</Link>, or in JavaScript, use `shield()`: the browser can only send arguments you check. This also applies to <Link href="/stream#returned-functions">functions you return</Link>.
 
-Arguments are checked one by one. If `value` must match `key`, pass both in one object, with a schema.
+### Limitations
+
+Telefunc checks each argument separately, using the constraint of each type parameter. If `value` must match `key`, pass both in one object with a schema.
+
+If Telefunc can't resolve an argument type such as `Pick<User, K>` with a key that varies by call, the build fails. For a fixed key, use `Pick<User, 'id'>`.
 
 ## Built-in types
 
@@ -150,46 +143,39 @@ Without a schema library, use `shield.type`:
 // Environment: server
 
 import { shield } from 'telefunc'
+
 const t = shield.type
-
 export const onTextChange = shield(t.number, t.string, async (id, text) => {
-  // typeof id === 'number'
-  // typeof text === 'string'
-})
-
-const Milestone = { name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) }
-export const onNewMilestone = shield(Milestone, async ({ name, deadline, ownerId }) => {
-  // `deadline` can be `null`, and `ownerId` can be left out
-})
-
-export const onTagListChange = shield(t.array(t.string), async (tagList) => {
-  // tagList.every(tagName => typeof tagName === 'string')
-})
-
-const Status = t.or(t.const('open'), t.const('done'))
-export const onStatusChange = shield(Status, async (status) => {
-  // status === 'open' || status === 'done'
+  await db.todos.update(id, { text })
 })
 ```
 
-You can mix them with schemas in one object, and get its type with `shield.infer`:
+### Common types
 
-```ts ts-only
-// CreateTodo.telefunc.ts
+```js
+// TodoList.telefunc.js
 // Environment: server
 
-import { shield } from 'telefunc'
-import { z } from 'zod'
+const Tags = t.array(t.string)
+const Status = t.or(t.const('open'), t.const('done'))
+const Milestone = {
+  name: t.string,
+  deadline: t.nullable(t.date), // Can be null
+  ownerId: t.optional(t.number), // Can be left out
+}
+```
+
+You can mix built-in types with schemas in one object, and get its type with `shield.infer`:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
 
 const Todo = { title: z.string(), image: shield.type.file }
 type Todo = shield.infer<typeof Todo> // { title: string; image: File }
-
-export const onNewTodo = shield(Todo, async (todo) => {
-  // `todo` is a `Todo`
-})
 ```
 
-For an uploaded file, use `shield.type.file` rather than Zod's `z.file()`.
+> Telefunc streams uploaded files to your server. Use `shield.type.file` for them. Zod's `z.file()` expects a native `File`.
 
 ## All types
 

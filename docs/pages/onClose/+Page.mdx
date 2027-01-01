@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server & client.
 
-Know when a <Link href="/stream">stream</Link> is over, to stop what you started for it. It's called however the stream ended: it was done, the visitor left, you closed it, or something failed.
+Release resources when a <Link href="/stream">stream</Link> ends, whether it finished, the visitor left, you closed it or something failed.
 
 | API | Side | Called when |
 |---|---|---|
@@ -12,16 +12,20 @@ Know when a <Link href="/stream">stream</Link> is over, to stop what you started
 
 ## `context.onClose()`
 
+Use <Link href="/getContext">`getContext()`</Link> to clean up a subscription, timer or database cursor:
+
 ```ts ts-only
 // Ticker.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { Channel, getContext } from 'telefunc'
 
-export async function onWatchPrice(symbol: string, onPrice: (price: number) => void) {
+export async function onWatchPrice(symbol: string) {
   const { onClose } = getContext()
-  const unsubscribe = priceFeed.subscribe(symbol, onPrice)
-  onClose(unsubscribe)
+  const channel = new Channel<never, number>()
+  const unsubscribe = priceFeed.subscribe(symbol, (price) => channel.send(price))
+  onClose(unsubscribe) // Stop listening when the call ends
+  return { channel: channel.client }
 }
 ```
 
@@ -45,8 +49,13 @@ export async function onLoadReport() {
 ## `channel.onClose()`
 
 ```ts
+// Ticker.ts
+// Environment: client
+
+const { channel } = await onWatchPrice('AAPL')
+channel.listen((price) => showPrice(price))
 channel.onClose((err) => {
-  if (err) showMessage('The connection was lost.')
+  if (err) showError(err)
 })
 ```
 

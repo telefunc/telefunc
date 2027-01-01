@@ -5,6 +5,7 @@ import { Link } from '@gemstack/docpress'
 A call from the browser gets its context from <Link href="/Telefunc">`telefunc.serve()`</Link>. When you call a telefunction yourself, on your server or in a test, give it one:
 
 ```ts
+// render.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
@@ -17,34 +18,26 @@ Everything inside the function gets that context from <Link href="/getContext">`
 
 ## Middleware
 
-Wrap each request once, and the calls from the browser and those you make while rendering a page share the same context:
+Wrap your request handler once. Calls from the browser and calls you make while rendering a page can then share the same context:
 
-```ts
+```ts ts-only
 // server/index.ts
 // Environment: server
 
-import { Hono } from 'hono'
 import { provideTelefuncContext } from 'telefunc'
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth'
 
-const app = new Hono()
-const telefunc = new Telefunc()
-
-app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw.headers)
+async function middleware(request: Request, next: () => Promise<Response>) {
+  const user = await getUser(request.headers)
   return provideTelefuncContext({ user }, next)
-})
-
-app.all('/_telefunc', async (c) => (await telefunc.serve({ request: c.req.raw })) ?? c.notFound())
+}
 ```
 
-A `context` you pass to `telefunc.serve()` is added to it.
+> If you pass `context` to `telefunc.serve()` or nest another `provideTelefuncContext()`, the inner context adds to the outer one and overrides matching keys.
 
 ## On Cloudflare and Deno
 
 - **Cloudflare Workers:** calls from the browser get their context from <Link href="/stream/cloudflare#context">`new Telefunc({ context })`</Link>. Use `provideTelefuncContext()` for the calls you make yourself.
-- **Deno:** the middleware above doesn't work there. Pass `context` to `telefunc.serve()`, and wrap each call you make yourself.
+- **Deno:** the middleware above doesn't work there. Pass `context` to `telefunc.serve()`, and wrap each call you make yourself. Call <Link href="/getContext#access">`getContext()`</Link> before the first `await`.
 
 ## See also
 

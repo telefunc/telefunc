@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-Handle every call that your server refused with <Link href="/Abort">`throw Abort()`</Link>, in one place. Most apps use it to send people to the login page:
+Handle all calls your server refuses with <Link href="/Abort">`throw Abort()`</Link> in one place. For example, send people to the login page:
 
 ```ts
 // onAbort.ts
@@ -17,8 +17,11 @@ onAbort((err) => {
 
 `abortValue` is what you passed to `throw Abort('signed-out')` on the server. Import the file where your app starts.
 
-It also runs when the page itself cancels a call that hasn't returned yet, with `undefined` as the `abortValue`. Other errors don't call it. See <Link href="/error-handling" />.
+If the page cancels a pending call, `onAbort()` gets `undefined` as the `abortValue`. Other errors don't trigger the hook. See <Link href="/error-handling" />.
+
+> The hook runs in browsers and React Native. The call still rejects, so you can also catch the error where you made the call.
 
 ## See also
 
+- <Link href="/permissions#getcontext-wrapping" />
 - <Link href="/authentication#sign-people-in" />

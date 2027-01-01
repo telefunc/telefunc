@@ -13,193 +13,123 @@ export async function onCreateInvoice() {
 }
 ```
 
-```tsx
-// Invoice.tsx
+```ts ts-only
+// Invoice.ts
 // Environment: client
-
-'use client' // Only in Next.js
 
 import { onCreateInvoice } from './Invoice.telefunc'
 
-export function Invoice() {
-  async function save() {
-    const invoice = await onCreateInvoice()
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(invoice)
-    link.download = invoice.name
-    link.click()
-    URL.revokeObjectURL(link.href)
-  }
-
-  return <button onClick={save}>Download invoice</button>
-}
+const invoice = await onCreateInvoice()
+showInvoice(invoice.name, await invoice.text()) // invoice.txt, Coffee, $5
 ```
 
-Import `{ Invoice }` from `./Invoice` and render `<Invoice />` on your page.
+## Streaming strategies
 
-Click **Download invoice** and open `invoice.txt`. It reads `Coffee, $5`.
+| What you return | What the browser gets |
+|---|---|
+| `file` or `blob` | The whole file in memory, ready for `URL.createObjectURL()` or `FormData` |
+| `download(file)` or `download(blob)` | A download you can track, cancel or save to disk |
+| `download(stream, options)` | The same, without your server holding the whole file in memory |
 
 ## Return a large file{#passthrough}
 
-Install the AWS client to stream a public video from your S3 bucket:
-
-```bash
-npm install @aws-sdk/client-s3
-```
-
-Wrap the stream in `download()`:
+To stream a video from storage such as S3, pass its `ReadableStream` to `download()`:
 
 ```ts ts-only
 // Video.telefunc.ts
 // Environment: server
 
 import { download } from 'telefunc'
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
-
-const s3 = new S3Client({})
 
 export async function onDownloadVideo() {
-  const source = { Bucket: 'videos', Key: 'launch.mp4' } // Your bucket and video
-  const video = await s3.send(new GetObjectCommand(source))
-  if (!video.Body) throw new Error('Missing video')
-  return download(video.Body.transformToWebStream(), {
-    name: source.Key,
-    type: video.ContentType,
-    size: video.ContentLength,
+  const video = await storage.get('launch.mp4')
+  return download(video.stream(), {
+    name: 'launch.mp4',
+    type: 'video/mp4',
+    size: video.size,
   })
 }
 ```
 
-```tsx
-// Video.tsx
+```ts ts-only
+// Video.ts
 // Environment: client
-
-'use client' // Only in Next.js
 
 import { onDownloadVideo } from './Video.telefunc'
 
-export function Video() {
-  async function save() {
-    const video = await onDownloadVideo()
-    await video.saveToDisk()
-  }
-
-  return <button onClick={save}>Save video</button>
-}
+const video = await onDownloadVideo()
+await video.saveToDisk() // Save launch.mp4
 ```
 
-Render `<Video />` and click **Save video** to download your file.
+### `download()`
+
+Pass a `name` for a file, or leave it out for a blob. You can also pass `type`, `size` in bytes and, for a file, `lastModified`. The metadata is available as soon as the call returns. If the size is unknown, `size` is `0`.
 
 ## Show the progress, and cancel
 
-To play the video on the page, replace the **Save video** button with a player:
-
-```tsx
-// Video.tsx
+```ts ts-only
+// Video.ts
 // Environment: client
 
-'use client' // Only in Next.js
-
-import { useState } from 'react'
-import { onDownloadVideo } from './Video.telefunc'
-
-export function Video() {
-  const [progress, setProgress] = useState(0)
-  const [src, setSrc] = useState<string>()
-  const [cancel, setCancel] = useState<() => void>()
-
-  async function load() {
-    const video = await onDownloadVideo()
-    let cancelled = false
-    function stop() {
-      cancelled = true
-      video.cancel()
-    }
-    setCancel(() => stop)
-    video.onProgress((loaded, total) => {
-      if (total) setProgress(loaded / total)
-    })
-    try {
-      setSrc(URL.createObjectURL(await video.saveToMemory()))
-    } catch (err) {
-      if (!cancelled) throw err
-      setProgress(0)
-    } finally {
-      setCancel(undefined)
-    }
-  }
-
-  return (
-    <>
-      <button onClick={load} disabled={!!cancel}>Load video</button>
-      <button onClick={cancel} disabled={!cancel}>Cancel</button>
-      <progress value={progress} />
-      <video src={src} controls />
-    </>
-  )
-}
+const video = await onDownloadVideo()
+video.onProgress((loaded, total) => showProgress(loaded, total))
+cancelButton.onclick = () => video.cancel()
+const file = await video.saveToMemory() // Rejects if cancelled
+playVideo(file)
 ```
 
-Click **Cancel** while the video loads. The progress bar returns to zero.
+You get the number of bytes read so far (`video.loaded`) and the total size (`undefined` if unknown). You can register several callbacks. If you've already read some bytes, each new callback gets the current progress right away.
 
-## Choose where it goes
+## Download several files
 
-| Method | Where the file goes | Use it for |
-|---|---|---|
-| `saveToMemory()` | The page's memory | Showing it: `<img>`, `<video>`, `FormData` |
-| `saveToDisk()` | The user's disk: they pick the place, or it lands in Downloads | Files they keep |
-| `saveToOpfs(path?)` | [Storage of your site](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) that the user doesn't see | Large files your app uses again |
-| `stream()`, `bytes()`, `arrayBuffer()`, `text()`, `slice()` | Your code | Reading the content yourself |
+Return files and downloads together, even inside objects or arrays. You can track and cancel each download separately:
 
-The three `saveTo…()` methods return the saved file.
-
-A browser without a save dialog collects the file in memory first. For very large files, use `saveToDisk({ mode: 'opfs' })`, which collects it on the disk.
-
-{/*
-TODO/after-merge: remove & update TO-DO
-TO-DO/eventually: resurrect this section once we implemented graceful cancelation
-https://github.com/telefunc/telefunc/pull/406#issuecomment-4836969446
-
-Cancelling
-
-You can cancel a file download at any time. Stopping the stream you're reading (`break` out of a `for await`, or `reader.cancel()` on `dl.stream()`) ends it gracefully.
-
-```tsx
-// Download.tsx
+```ts ts-only
+// Album.ts
 // Environment: client
 
-const dl = await onDownload(dir)
-cancelButton.onclick = () => dl.cancel() // Cancel the download mid-stream
-await dl.saveToDisk()
+const { cover, songs } = await onDownloadAlbum()
+showCover(cover) // A File
+const tracks = await Promise.all(songs.map((song) => song.saveToOpfs()))
+playAlbum(tracks)
 ```
 
-TO-DO: add note for native `File`/`Blob` use case?
+## Choose where it goes{#reading-strategies}
 
-On the server, use <Link href="/onClose"><code>onClose()</code></Link> to release resources your telefunction opened when the client cancels:
+| Method | What you get |
+|---|---|
+| `saveToMemory()` | A `File` or `Blob` in memory |
+| `saveToDisk()` | A `File` and a browser download or save dialog |
+| `saveToOpfs(path?)` | A `File` in [your site's private storage](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) |
+| `stream()` | A `ReadableStream` you can read one chunk at a time |
+| `bytes()`, `arrayBuffer()`, `text()` | All the bytes in memory as a `Uint8Array`, an `ArrayBuffer` or a string |
+| `slice(start, end)` | A `Blob` for part of the download |
 
-```ts
-// Download.telefunc.ts
-// Environment: server
+> For `URL.createObjectURL()` or `FormData`, use the file or blob you get back from one of the three `saveTo…()` methods.
 
-import { getContext, download } from 'telefunc'
-import { spawn } from 'node:child_process'
-import { Readable } from 'node:stream'
+### `saveToDisk({ mode })`
 
-export async function onDownload(dir: string) {
-  const { onClose } = getContext()
-  const zip = spawn('zip', ['-r', '-', dir]) // streams a .zip to stdout
-  onClose(() => zip.kill()) // kill zip, otherwise the process leaks
+By default, the browser opens a save dialog if it supports one, and uses `'memory'` otherwise.
 
-  return download(Readable.toWeb(zip.stdout) as ReadableStream<Uint8Array>, {
-    name: 'dir.zip',
-    type: 'application/zip',
-  })
-}
-```
+| Mode | What happens |
+|---|---|
+| `'picker'` | The user picks a location. Requires [`showSaveFilePicker()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker). |
+| `'memory'` | Collects the file in memory, then starts a browser download. |
+| `'opfs'` | Streams the file to private storage first. Use it for large downloads. |
 
-When you pass a plain stream to `download()`, such as an <Link href="#passthrough">S3 passthrough</Link>, it's cancelled for you.
+## Limitations
 
-*/}
+### One-shot reads
+
+You can read or save each download only once. To read it again, keep the file from `saveToMemory()` or, for large files, `saveToOpfs()`.
+
+## Error handling
+
+If the stream fails, the pending read rejects. See <Link href="/stream#error-handling" />.
+
+### Cancelling
+
+Call `video.cancel()` to stop one download. Its pending read rejects. Other downloads in the same response can continue.
 
 ## See also
 
