@@ -1,227 +1,276 @@
 import { Link } from '@gemstack/docpress'
-import RunInBrowser from '../../components/RunInBrowser.mdx'
 
-Send the part of an answer that's ready while the rest is still on its way.
+*Telefunc Stream* lets you stream an answer as it's written, or keep a page up to date for as long as it's open.
 
-| You want to send | Use |
-|---|---|
-| Values one after the other, until they're all there | <Link href="#async-generator">`async function*`</Link> |
-| Updates while a call runs, or after it | <Link href="#callback">A callback</Link> |
-| A function that the page calls | <Link href="#returned-functions">Return it</Link> |
-| The fast part of an answer first, and the slow part later | <Link href="#multiple-promise">Promises</Link> |
-| Bytes | <Link href="#readable-stream">`ReadableStream`</Link>, or <Link href="/file-upload">a file</Link> |
-| Messages both ways, at any time | <Link href="/channel">`Channel`</Link> |
-| Data that follows your database | <Link href="/live">Live queries</Link> |
-| What several people do together | <Link href="/room">Rooms</Link> and <Link href="/yjs">shared documents</Link> |
+## Primitives
+
+1. <Link href="#async-generator">`async function*`</Link>
+
+   ```ts ts-only
+   // AiChat.telefunc.ts
+   // Environment: server
+
+   import { getContext } from 'telefunc'
+
+   export async function* onAsk(question: string) {
+     const { signal } = getContext()
+     // The first words reach the page while the AI writes the rest
+     yield* ai.streamText({ question, signal })
+   }
+   ```
+
+1. <Link href="#callback">Callbacks</Link>
+
+   ```ts ts-only
+   // News.telefunc.ts
+   // Environment: server
+
+   import { getContext } from 'telefunc'
+
+   export async function onSubscribe(onHeadline: (text: string) => void) {
+     // The server calls the browser's function for each headline
+     const unsubscribe = news.subscribe(onHeadline)
+     getContext().onClose(unsubscribe)
+     // The browser can call this function on the server
+     return async () => unsubscribe()
+   }
+   ```
+
+1. <Link href="#multiple-promise">Multiple promises</Link>
+
+   ```ts
+   // Dashboard.telefunc.ts
+   // Environment: server
+
+   export async function onLoadDashboard() {
+     return {
+       name: 'Dashboard',      // Available right away
+       summary: getSummary(),  // Ready in a moment
+       report: createReport(), // Takes a few seconds
+     }
+   }
+   ```
+
+1. <Link href="#readable-stream">`ReadableStream`</Link>
+
+   ```ts ts-only
+   // Gzip.telefunc.ts
+   // Environment: server
+
+   export async function onGzip(file: ReadableStream<Uint8Array<ArrayBuffer>>) {
+     // Bytes stream in, compressed bytes stream back
+     return file.pipeThrough(new CompressionStream('gzip'))
+   }
+   ```
+
+1. <Link href="#channel">`Channel`</Link>
+
+   ```ts ts-only
+   // Echo.telefunc.ts
+   // Environment: server
+
+   import { Channel } from 'telefunc'
+
+   export async function onEcho() {
+     const channel = new Channel<string, string>()
+     // Send a message back to this browser only
+     channel.listen(text => channel.send(`echo: ${text}`))
+     return channel.client
+   }
+   ```
+
+1. <Link href="#room">`Room`</Link>
+
+   ```ts ts-only
+   // Lobby.telefunc.ts
+   // Environment: server
+
+   import { Room } from '@telefunc/room'
+
+   export async function onGetLobby() {
+     const room = await Room.getOrCreate('lobby')
+     // Anyone can join this lobby and send messages
+     Room.allow(room, { join: true, publish: true })
+     return room
+   }
+   ```
+
+> You can mix these in one answer. For example, return a chat room and a promise for its history. People can join while the history loads.
+
+## Integrations
+
+<Link href="/rxjs">`@telefunc/rxjs`</Link> — RxJS Observables and Subjects.<br />
+<Link href="/yjs">`@telefunc/yjs`</Link> — shared documents and live cursors.<br />
+<Link href="/live">`@telefunc/live`</Link> — live Prisma, Drizzle and Kysely queries.
+
+These integrations handle more for you. For example, add `.live()` to a query and Telefunc keeps the result up to date.
+
+## Seamless DX
+
+✅ **Runtime type validation** — Telefunc's Vite and Next.js plugins <Link href="/shield#typescript-automatic">check what the browser sends against your TypeScript types</Link>.<br />
+✅ **Transport** — Telefunc streams over HTTP and <Link href="/transport">switches from SSE to WebSocket</Link> for channels when available.<br />
+✅ **Backpressure** — <Link href="/channel#backpressure">await each send</Link> and a slow receiver sets the pace.<br />
+✅ **Reconnection** — channels and callbacks <Link href="/channel#reconnection">reconnect automatically</Link>. For a generator, choose the <Link href="/transport#stream-transport">channel transport</Link> to reconnect.
 
 Telefunc Stream is in beta, so an update can change its API.
 
-## Values one after the other{#async-generator}
+## `async function*`{#async-generator}
 
-Create these two files next to `TodoList` to send the server time once a second:
+Use an async generator for a sequence with an end, such as an AI answer or the rows of a query. Each `yield` sends one value. When the generator finishes, the stream closes.
 
-```ts
-// Clock.telefunc.ts
-// Environment: server
-
-export async function* onClock() {
-  for (let i = 0; i < 3; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    yield new Date()
-  }
-}
-```
-
-```ts
-// Clock.ts
-// Environment: client
-
-import { onClock } from './Clock.telefunc'
-
-for await (const time of onClock()) {
-  console.log(time.toISOString())
-}
-```
-
-<RunInBrowser file="Clock" />
-
-Open the page. Three timestamps appear in the browser console, one second apart.
-
-### Stop an answer
-
-Pass the call's `signal` to your AI client:
+### Countdown
 
 ```ts ts-only
-// AiChat.telefunc.ts
+// Countdown.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
-
-export async function* onAsk(question: string): AsyncGenerator<string> {
-  const { signal } = getContext()
-  for await (const words of ai.streamText({ question, signal })) {
-    yield words
+export async function* onCountdown(from: number) {
+  for (let n = from; n >= 0; n--) {
+    yield n
+    if (n > 0) await new Promise(resolve => setTimeout(resolve, 1000))
   }
 }
 ```
 
-Call `return()` when the user clicks **Stop**:
-
-```tsx
-// AiChat.tsx
+```ts
+// Countdown.ts
 // Environment: client
 
-'use client' // Only in Next.js
+import { onCountdown } from './Countdown.telefunc'
 
-import { useState } from 'react'
+for await (const n of onCountdown(3)) showNumber(n) // 3, 2, 1, 0
+```
+
+### AI chat
+
+With `onAsk()` above, the page can show the first words while the AI writes the rest:
+
+```ts
+// AiChat.ts
+// Environment: client
+
 import { onAsk } from './AiChat.telefunc'
 
-export function AiChat() {
-  const [answer, setAnswer] = useState<ReturnType<typeof onAsk>>()
-  const [text, setText] = useState('')
-
-  async function ask() {
-    const stream = onAsk('What did customers ask for this week?')
-    setAnswer(stream)
-    setText('')
-    try {
-      for await (const words of stream) setText((s) => s + words)
-    } finally {
-      setAnswer(undefined)
-    }
-  }
-
-  return (
-    <>
-      <button onClick={ask} disabled={!!answer}>Ask</button>
-      <button onClick={() => answer?.return(undefined)} disabled={!answer}>Stop</button>
-      <p>{text}</p>
-    </>
-  )
-}
+const answer = onAsk('What did customers ask for this week?')
+stopButton.onclick = () => answer.return(undefined)
+for await (const words of answer) appendText(words)
 ```
 
-Render `<AiChat />`, click **Ask**, then **Stop**. The text stops growing and your AI client gets the abort signal.
+## Callbacks{#callback}
 
-## Updates while a call runs{#callback}
+Pass a function to get updates while a call runs, for example <Link href="/file-upload">upload progress</Link>. The server can also keep calling it after the telefunction returns, as in `onSubscribe()` above:
 
-Report progress as you import rows into your customer table:
-
-```ts ts-only
-// Import.telefunc.ts
-// Environment: server
-
-export async function onImport(file: File, onProgress: (rowCount: number) => void) {
-  let rowCount = 0
-  for await (const row of readRows(file)) { // Your file parser
-    await db.orm.public.Customer.create(row)
-    rowCount++
-    if (rowCount % 100 === 0) await onProgress(rowCount) // [!code highlight]
-  }
-  return rowCount
-}
-```
-
-```tsx
-// Import.tsx
+```ts
+// News.ts
 // Environment: client
 
-'use client' // Only in Next.js
+import { onSubscribe } from './News.telefunc'
 
-import { useState } from 'react'
-import { onImport } from './Import.telefunc'
-
-export function Import() {
-  const [status, setStatus] = useState('')
-
-  async function upload(form: FormData) {
-    const file = form.get('file')
-    if (!(file instanceof File)) return
-    const count = await onImport(file, (n) => setStatus(`Imported ${n} customers so far`))
-    setStatus(`Finished importing ${count} customers`)
-  }
-
-  return (
-    <form action={upload}>
-      <input type="file" name="file" required />
-      <button>Import</button>
-      <output>{status}</output>
-    </form>
-  )
-}
+const unsubscribe = await onSubscribe(text => showHeadline(text))
+stopButton.onclick = () => unsubscribe()
 ```
 
-## Functions for the page{#returned-functions}
+### Return a function{#returned-functions}
 
-Let a <Link href="/authentication">signed-in player</Link> check an answer without sending the solution to the browser:
+A function you return runs on your server. For example, a player can check an answer without seeing the solution:
 
 ```ts ts-only
 // Quiz.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-export async function onOpenQuiz(quizId: string) {
-  const { user } = getContext()
-  const quiz = await getQuiz(quizId) // Your quiz
-  if (!user || !quiz.players.includes(user.id)) throw Abort()
-
+export async function onOpenQuiz() {
+  const user = getSignedInUser()
+  const quiz = await getQuizFor(user.id)
   return {
-    title: quiz.title,
-    answer: async (text: string) => quiz.solution === text, // [!code highlight]
+    question: quiz.question,
+    answer: async (text: string) => text === quiz.solution,
   }
 }
 ```
 
-```tsx
-// Quiz.tsx
+```ts
+// Quiz.ts
 // Environment: client
 
 import { onOpenQuiz } from './Quiz.telefunc'
 
-const { title, answer } = await onOpenQuiz('42')
-const isRight = await answer('Lisbon')
+const { question, answer } = await onOpenQuiz()
+showQuestion(question)
+showResult(await answer('Lisbon'))
 ```
 
-## The fast part first{#multiple-promise}
+A returned function can answer with plain data. To return another stream, use a telefunction.
 
-Return a promise without awaiting it. The browser gets the rest at once:
+## Multiple promises{#multiple-promise}
+
+Return the promises without awaiting them. The browser gets the rest of the object right away, and each promise resolves independently:
 
 ```ts
-// Dashboard.telefunc.ts
-// Environment: server
-
-export async function onLoadDashboard() {
-  return {
-    name: await getTeamName(),
-    report: createReport(), // Takes a few seconds // [!code highlight]
-  }
-}
-```
-
-```tsx ts-only
-// Dashboard.tsx
+// Dashboard.ts
 // Environment: client
 
 import { onLoadDashboard } from './Dashboard.telefunc'
 
-const { name, report } = await onLoadDashboard()
+const { name, summary, report } = await onLoadDashboard()
 showTitle(name)
+showSummary(await summary)
 showReport(await report)
 ```
 
-## Bytes{#readable-stream}
+## `ReadableStream`{#readable-stream}
 
-A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) goes in either direction, as an argument or as the return value:
+### Server to browser
 
-```ts ts-only
-// Gzip.telefunc.ts
+Return a `ReadableStream` to send bytes as they become available:
+
+```ts
+// Report.telefunc.ts
 // Environment: server
 
-export async function onGzip(file: ReadableStream<Uint8Array<ArrayBuffer>>) {
-  return file.pipeThrough(new CompressionStream('gzip'))
+export async function onDownloadReport() {
+  return createReportStream()
 }
 ```
+
+```ts
+// Report.ts
+// Environment: client
+
+import { onDownloadReport } from './Report.telefunc'
+
+const report = await onDownloadReport()
+await report.pipeTo(destination)
+```
+
+For a <Link href="/file-download">download</Link>, you can also return a `File` or `Blob`.
+
+### Browser to server
+
+Pass a `ReadableStream` as an argument, for example the bytes of a <Link href="/file-upload">file</Link>:
+
+```ts ts-only
+// Import.telefunc.ts
+// Environment: server
+
+export async function onImport(data: ReadableStream<Uint8Array>) {
+  await data.pipeTo(createImportWriter())
+}
+```
+
+```ts
+// Import.ts
+// Environment: client
+
+import { onImport } from './Import.telefunc'
+
+await onImport(file.stream())
+```
+
+### Both directions
+
+With `onGzip()` above, the same call sends the file and gets the compressed bytes back:
 
 ```ts
 // Gzip.ts
@@ -233,67 +282,76 @@ const compressed = await onGzip(file.stream())
 const blob = await new Response(compressed).blob()
 ```
 
-To send files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
+> If a call returns several streams, read them together or cancel the ones you don't need. By default they share one HTTP response. Leaving 1 MiB unread in one pauses the others.
 
-## Clean up{#cleanup}
+## `Channel`{#channel}
 
-Clear the timer when the browser stops listening:
-
-```ts ts-only
-// Timer.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onTick(tick: (time: number) => void) {
-  const timer = setInterval(() => tick(Date.now()), 1000)
-  getContext().onClose(() => clearInterval(timer))
-}
-```
-
-To end a stream from the browser, see <Link href="/close" />.
-
-## Permissions{#authorization}
-
-Check them at the top of the function, as in <Link href="/permissions">any other telefunction</Link>:
-
-```ts ts-only
-// TeamFeed.telefunc.ts
-// Environment: server
-
-import { Abort, getContext } from 'telefunc'
-
-export async function onTeamFeed(teamId: string, onMessage: (text: string) => void) {
-  const { user, onClose } = getContext()
-  if (!user || !(await isMember(user, teamId))) throw Abort() // Your team check
-  onClose(teamFeed.subscribe(teamId, onMessage)) // Your feed
-}
-```
-
-The check runs when the stream opens. If someone can lose access while they're connected, check again before you send.
-
-## Errors{#error-handling}
-
-In `AiChat`, replace the `try` block in `ask()` to tell the user when the connection drops:
+Use a <Link href="/channel">channel</Link> when either side can send a message at any time:
 
 ```ts
+// Echo.ts
+// Environment: client
+
+import { onEcho } from './Echo.telefunc'
+
+const channel = await onEcho()
+channel.listen(text => showMessage(text)) // "echo: Hello!"
+await channel.send('Hello!')
+```
+
+## `Room`{#room}
+
+Use a <Link href="/room">room</Link> for a chat or game lobby where people see who's there:
+
+```ts
+// Lobby.ts
+// Environment: client
+
+import { onGetLobby } from './Lobby.telefunc'
+
+const room = await onGetLobby()
+const me = await room.join()
+await me.publish('Hello!')
+```
+
+## Cleanup{#cleanup}
+
+Use <Link href="/onClose">`getContext().onClose()`</Link> to clear a timer, close a database cursor or stop a subscription when the call's last stream closes. In `onSubscribe()`, this stops the news feed if the visitor leaves.
+
+## Authorization{#authorization}
+
+<Link href="/permissions">Check permissions</Link> before you open a stream. Get the <Link href="/authentication">signed-in user</Link> in the telefunction, as in `onOpenQuiz()` above. A listener or returned function can use that variable, but can't call `getContext()` itself.
+
+If someone can lose access while connected, check again before sending private data.
+
+## Error handling{#error-handling}
+
+In the AI chat, wrap the loop in `try` to handle a dropped connection:
+
+```ts
+// AiChat.ts
 // Environment: client
 
 import { NetworkError } from 'telefunc/client'
 
-// In ask()
 try {
-  for await (const words of stream) setText((s) => s + words)
+  for await (const words of answer) appendText(words)
 } catch (err) {
   if (!(err instanceof NetworkError)) throw err
-  setText('The connection was lost.')
-} finally {
-  setAnswer(undefined)
+  showError('The connection was lost.')
 }
 ```
 
-Channels, callbacks, rooms, documents and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>.
+As with <Link href="/error-handling">any call</Link>, `throw Abort(value)` sends your value to the page. Other exceptions keep their details on the server.
 
-## Put it online
+## Cancelling{#cancelling}
 
-With several servers, follow <Link href="/stream/scale" />. On Workers, follow <Link href="/stream/cloudflare" />.
+In the AI chat, `answer.return(undefined)` ends the stream. That aborts the `signal` you passed to the AI, so it stops generating words. For other ways to stop a call, see <Link href="/close" />.
+
+## Scaling
+
+With several servers, use <Link href="/stream/scale">sticky sessions</Link> for channels. To share broadcasts and rooms, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>.
+
+## Cloudflare
+
+Use the <Link href="/stream/cloudflare">Cloudflare adapter</Link> to run channels, broadcasts and rooms on Workers.
