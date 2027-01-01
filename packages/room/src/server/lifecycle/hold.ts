@@ -174,7 +174,7 @@ async function extendLapse(
     const head = known ?? (await store.reads.readHead(id))
     if (!isOpenIncarnation(head, inc)) return
     if (known === undefined && held.joins === 0) {
-      // The first join changes the timeout, and one after this read changes the head too.
+      // The first join changes the timeout. Read after the head, so a later join's renewal wins over this one.
       const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
       if (read.kind === 'stale-incarnation') return
       held = storedHoldRecord(held, read)
