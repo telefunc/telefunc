@@ -49,6 +49,8 @@ The function you return stops the game. `host.meta` keeps its state, so another 
 // Game.ts
 // Environment: client
 
+import { onJoinGame } from './Game.telefunc'
+
 const { room, host } = await onJoinGame(gameId)
 room.subscribe(drawGame, { track: 'state' })
 const me = await room.join()

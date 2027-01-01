@@ -52,6 +52,8 @@ export async function onLoadReport() {
 // Ticker.ts
 // Environment: client
 
+import { onWatchPrice } from './Ticker.telefunc'
+
 const channel = await onWatchPrice('AAPL')
 channel.listen((price) => showPrice(price))
 channel.onClose((err) => {

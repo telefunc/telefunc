@@ -34,8 +34,9 @@ Pass the call, its result, or one thing from it. If you pass a pending call, it 
 // Environment: client
 
 import { close } from 'telefunc/client'
+import { onOpenBoard } from './Board.telefunc'
 
-const board = await onOpen(boardId)
+const board = await onOpenBoard(boardId)
 await close(board.notes) // Only the document
 // Or call close(board) to close the room and the document together
 ```

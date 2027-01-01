@@ -65,6 +65,9 @@ In the browser, get the messages of each field:
 // SignUp.ts
 // Environment: client
 
+import { z } from 'zod'
+import { User } from './User'
+
 const result = User.safeParse({ name: 'Alice', email: 'alice' })
 if (!result.success) {
   showErrors(z.flattenError(result.error).fieldErrors) // { email: ['Enter a valid email address.'] }
