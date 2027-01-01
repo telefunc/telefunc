@@ -1,6 +1,5 @@
 export { configUser as config }
 export { resolveClientConfig, getClientExtensionTypes }
-export { getStreamTransport }
 
 import { assertUsage, assertWarning } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
@@ -8,7 +7,6 @@ import type { TelefuncClientExtension } from './extensions.js'
 import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import {
   DEFAULT_CLIENT_CHANNEL_TRANSPORTS,
-  DEFAULT_STREAM_TRANSPORT,
   parseStreamConfig,
   validateChannelTransports,
   type ChannelTransports,
@@ -124,10 +122,6 @@ function getClientExtensionTypes() {
     extensionLazyResponseTypes: configState.extensions.flatMap((ext) => ext.lazyResponseTypes ?? []),
     extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
   }
-}
-
-function getStreamTransport(config: { stream?: StreamConfigUser }): StreamTransport {
-  return (config.stream && config.stream.transport) || DEFAULT_STREAM_TRANSPORT
 }
 
 function applyUserConfig(prop: string | symbol, val: unknown) {
