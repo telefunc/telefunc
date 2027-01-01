@@ -4,7 +4,7 @@ Find the user of each request once, and all your functions know who's calling.
 
 ## 1. Find the user
 
-Create `auth.ts` next to your `TodoList`, with a test user for now:
+Create `auth.ts` next to your `TodoList`, with a test user:
 
 ```ts ts-only
 // auth.ts
@@ -347,23 +347,23 @@ Reload your page: your list is still there, because it belongs to user `1`. Chan
 
 ## 4. Sign people in{#sign-people-in}
 
-When your app has a login, for example with [Better Auth](https://better-auth.com/docs/installation), ask it who's signed in:
+If you use [Better Auth](https://better-auth.com/docs/installation), add the import and replace `getUser()` in `auth.ts`:
 
 ```ts ts-only
 // auth.ts
 // Environment: server
 
-import { auth } from './better-auth' // [!code ++]
-
-type User = { id: string; name: string }
+import { auth } from './better-auth' // Your Better Auth setup
 
 export async function getUser(headers: Headers): Promise<User | null> {
   const session = await auth.api.getSession({ headers }) // [!code ++:2]
   return session?.user ?? null
 }
+
+// Keep the rest of the file
 ```
 
-Send everyone else to your login page. Import this file in your root component:
+Redirect to your login page when a browser call fails with `Abort('signed-out')`:
 
 ```ts ts-only
 // signedOut.ts
@@ -375,5 +375,7 @@ onAbort((err) => {
   if (err.abortValue === 'signed-out') window.location.href = '/login'
 })
 ```
+
+Add `import './signedOut'` to your `TodoList` component. Sign out and reload the list. You land on your login page.
 
 Next, <Link href="/permissions">let people delete only their own to-dos</Link>.
