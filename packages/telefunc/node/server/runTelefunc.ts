@@ -1,7 +1,7 @@
 export { createHttpResponse, runTelefunc }
 export type { HttpResponse }
 
-import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
 import { refusalContentType, type RefusalContentType } from '../../wire-protocol/refusal.js'
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
@@ -9,7 +9,6 @@ import { hasProp } from '../../utils/hasProp.js'
 import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 import { CallTooLargeError } from './runTelefunc/readCallBody.js'
-// import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
@@ -59,10 +58,6 @@ type HttpResponse = {
   getReadableNodeStream: () => StreamReadableNode
   /** Get the full response body as a string (awaits streaming if needed) */
   getBody: () => Promise<string>
-  /** @deprecated Use `headers` instead */
-  contentType: ContentType
-  /** @deprecated Unused, always null */
-  etag: string | null
   /** Error thrown by your telefunction */
   err?: unknown
 }
@@ -97,22 +92,6 @@ function createHttpResponse({
   return {
     statusCode,
     headers: [...headers, ['Content-Type', contentType]],
-    get contentType() {
-      // TO-DO/next-major-release: remove
-      assertWarning(
-        false,
-        'httpResponse.contentType is deprecated, use httpResponse.headers instead — https://telefunc.com/serve',
-        {
-          onlyOnce: true,
-        },
-      )
-      return contentType
-    },
-    get etag() {
-      // TO-DO/next-major-release: remove
-      assertWarning(false, 'httpResponse.etag is deprecated and unused.', { onlyOnce: true })
-      return null
-    },
     get body() {
       assertUsage(
         typeof responseBody === 'string',

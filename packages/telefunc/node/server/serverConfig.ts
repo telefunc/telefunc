@@ -195,8 +195,6 @@ type ConfigUser = {
   telefuncFiles?: string[]
   /** Your project root directory, e.g. `/home/alice/code/my-app/` */
   root?: string
-  /** Whether to disable ETag cache headers */
-  disableEtag?: boolean
   /**
    * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
    *
@@ -237,7 +235,6 @@ type ConfigUser = {
 
 type ConfigResolved = {
   root: string | null
-  disableEtag: boolean
   telefuncFiles: string[] | null
   disableNamingConvention: boolean
   log: {
@@ -356,7 +353,6 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
 
 function getServerConfig(): ConfigResolved {
   return {
-    disableEtag: configState.disableEtag ?? false,
     disableNamingConvention: configState.disableNamingConvention ?? false,
     log: {
       shieldErrors: (() => {
@@ -553,9 +549,6 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       )
     }
     configState.telefuncFiles = val
-  } else if (prop === 'disableEtag') {
-    assertUsage(typeof val === 'boolean', 'config.disableEtag should be a boolean')
-    configState.disableEtag = val
   } else if (prop === 'disableNamingConvention') {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
