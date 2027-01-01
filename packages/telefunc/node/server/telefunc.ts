@@ -3,7 +3,7 @@ export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { composeContext } from './context/getContext.js'
-import './context/TelefuncNamespace.js'
+export type {} from './context/TelefuncNamespace.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
