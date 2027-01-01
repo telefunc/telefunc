@@ -16,7 +16,7 @@ import './v2.css'
 
 function Page() {
   return (
-    <div className="landing">
+    <div className="landing v2">
       <Background>
         <Hero />
         <Tour />

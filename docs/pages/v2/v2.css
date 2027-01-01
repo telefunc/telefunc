@@ -1,3 +1,42 @@
+/* One light. It is brightest at the picture's upper edge, and its strength falls in a bell curve to all sides. */
+.v2 .light::before {
+  background: radial-gradient(
+    max(54cqw, 420px) 50%,
+    rgb(255 212 10 / 74.0%),
+    rgb(255 211 11 / 71.6%),
+    rgb(255 208 15 / 64.8%),
+    rgb(255 203 21 / 54.9%),
+    rgb(255 198 27 / 43.5%),
+    rgb(255 193 33 / 32.2%),
+    rgb(255 188 39 / 22.2%),
+    rgb(255 185 43 / 14.3%),
+    rgb(255 184 44 / 8.5%),
+    rgb(255 184 44 / 4.6%),
+    rgb(255 184 44 / 2.1%),
+    rgb(255 184 44 / 0.7%),
+    rgb(255 184 44 / 0.0%)
+  );
+}
+:root.dark .v2 .light::before {
+  opacity: 1;
+  background: radial-gradient(
+    max(54cqw, 420px) 50%,
+    rgb(255 190 44 / 38.0%),
+    rgb(254 187 43 / 36.8%),
+    rgb(250 179 39 / 33.3%),
+    rgb(246 168 35 / 28.2%),
+    rgb(240 156 29 / 22.3%),
+    rgb(235 144 23 / 16.5%),
+    rgb(231 133 19 / 11.4%),
+    rgb(227 125 15 / 7.3%),
+    rgb(226 122 14 / 4.4%),
+    rgb(226 122 14 / 2.3%),
+    rgb(226 122 14 / 1.1%),
+    rgb(226 122 14 / 0.4%),
+    rgb(226 122 14 / 0.0%)
+  );
+}
+
 .use-cases strong {
   margin-bottom: 2px;
 }
