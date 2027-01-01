@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import RunInBrowser from '../../components/RunInBrowser.mdx'
 
 **Environment**: server & client.
 
@@ -14,7 +15,7 @@ Send messages both ways, at any time, for as long as the page is open.
 
 ## `new Channel()`
 
-Create it in a telefunction, and return its `client`:
+Put these files next to `TodoList`. They replace the clock from <Link href="/stream#async-generator">Stream</Link>.
 
 ```ts
 // Clock.telefunc.ts
@@ -37,21 +38,26 @@ export async function onClock() {
 import { onClock } from './Clock.telefunc'
 
 const { channel } = await onClock()
-channel.listen((time) => console.log(time)) // 1700000000000, 1700000001000, ...
+channel.listen((time) => console.log(time))
 ```
 
-Both sides have `send()` and `listen()`. The channel stays open until one side closes it or the visitor leaves.
+<RunInBrowser file="Clock" />
+
+The browser console prints a timestamp every second until you close the channel or leave the page.
 
 ### Wait for an answer
 
-Pass `{ ack: true }`, and `send()` resolves to what the other side's listener returns:
+Call <Link href="#typescript">`onPlay()` below</Link> and use `ack` to get the new board back.
 
 ```ts
-// Server
-channel.listen((move) => game.play(move)) // Returns the new board
+// Game.ts
+// Environment: client
 
-// Client
-const board = await channel.send({ from: 'e2', to: 'e4' }, { ack: true })
+import { onPlay } from './Game.telefunc'
+
+const { channel } = await onPlay()
+const { board } = await channel.send({ from: 'e2', to: 'e4' }, { ack: true })
+console.log(board)
 ```
 
 To wait on every `send()`, create it with `new Channel({ ack: true })`.
@@ -71,7 +77,7 @@ type ServerToClient = (event: { type: 'opponent-moved'; board: string }) => void
 
 export async function onPlay() {
   const channel = new Channel<ClientToServer, ServerToClient>()
-  channel.listen((move) => game.play(move))
+  channel.listen((move) => game.play(move)) // Your game returns { board }
   return { channel: channel.client }
 }
 ```
@@ -81,10 +87,10 @@ Your server <Link href="/shield#typescript-automatic">checks</Link> what the bro
 ### Bytes{#binary-data}
 
 ```ts
-// Server
-await channel.sendBinary(new Uint8Array([1, 2, 3]))
+// In onClock(), before the return
+channel.onOpen(() => channel.sendBinary(new Uint8Array([1, 2, 3])))
 
-// Client
+// After channel.listen() in the browser
 channel.listenBinary((data) => console.log(data.byteLength))
 ```
 
@@ -100,16 +106,34 @@ for (const frame of frames) {
 
 ### Only the newest
 
-With `lossy: true`, a side that falls behind skips to the newest message:
+Send pointer positions on their own channel so a slow listener can skip to the newest one.
 
-```js
-// Pointer.js
+```ts
+// Pointer.telefunc.ts
+// Environment: server
+
+import { Channel } from 'telefunc'
+
+export async function onTrackPointer() {
+  const channel = new Channel<{ x: number; y: number }>()
+  channel.listen(({ x, y }) => console.log(x, y))
+  return channel.client
+}
+```
+
+```ts
+// Pointer.ts
 // Environment: client
 
+import { onTrackPointer } from './Pointer.telefunc'
+
+const channel = await onTrackPointer()
 window.addEventListener('pointermove', ({ clientX, clientY }) => {
   channel.send({ x: clientX, y: clientY }, { lossy: true })
 })
 ```
+
+Load `Pointer` in place of `Clock`. Move the pointer to see its coordinates in your server terminal.
 
 ## `new BroadcastChannel()`
 
@@ -151,11 +175,13 @@ chat.subscribe(({ user, text }) => console.log(`${user}: ${text}`))
 chat.publish({ user: 'Alice', text: 'Hello!' })
 ```
 
+Load `Chat` in place of `Clock` and open two tabs. The first tab prints `Alice: Hello!` when the second joins.
+
 A page that has the channel can read and write everything on its key, so <Link href="/permissions">check who's calling</Link> before you return it.
 
 ### Notifications
 
-With the user's id in the key, a message reaches all their tabs and devices:
+Use the <Link href="/authentication">signed-in user</Link>'s ID to reach all their tabs.
 
 ```ts
 // Notifications.telefunc.ts
@@ -177,7 +203,7 @@ export async function onListenNotifications() {
 import { onListenNotifications } from './Notifications.telefunc'
 
 const notifications = await onListenNotifications()
-notifications.subscribe((text) => showToast(text))
+notifications.subscribe((text) => console.log(text))
 ```
 
 Send one from anywhere on your server, with `Broadcast`.
@@ -204,7 +230,7 @@ For bytes, there are `publishBinary()` and `subscribeBinary()`.
 
 ### Only the newest{#lossy-broadcast}
 
-`lossy: true` works here as well. Give each value a key of its own:
+Give each stock its own key.
 
 ```ts
 // Prices.ts
@@ -212,12 +238,14 @@ For bytes, there are `publishBinary()` and `subscribeBinary()`.
 
 import { Broadcast } from 'telefunc'
 
-stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`, price, { lossy: true }))
+stockFeed.on('price', ({ symbol, price }) => {
+  Broadcast.publish(`price:${symbol}`, price, { lossy: true })
+})
 ```
 
 ### What arrives{#delivery}
 
-The messages of a key arrive in the order they were published. A listener gets their number, which goes up by 1 with each message, and their time:
+Messages arrive in order for each key. The sequence number counts both text and binary messages.
 
 ```ts
 // Environment: server
@@ -237,18 +265,18 @@ const orders = await loadOrders()
 
 ## When the connection drops{#reconnection}
 
-Telefunc reconnects by itself. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>. Past them, you get an error.
+Telefunc reconnects automatically. Within the <Link href="/channel-config">time and memory limits</Link>, it delivers each message once unless you set `lossy: true`. Past those limits, you get an error.
 
-Show the connection status in the browser:
+Log the connection status after `channel.listen()` in the clock example.
 
 ```ts
 // Clock.ts
 // Environment: client
 
 function showStatus() {
-  if (channel.isClosed) return showMessage('Clock stopped')
-  if (!channel.isConnected) return showMessage('Reconnecting…')
-  showMessage('Connected')
+  if (channel.isClosed) return console.log('Clock stopped')
+  if (!channel.isConnected) return console.log('Reconnecting…')
+  console.log('Connected')
 }
 
 showStatus()
