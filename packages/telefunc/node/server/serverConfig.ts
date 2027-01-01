@@ -509,6 +509,7 @@ function fixMaxFrameBytes(): number {
   return globalObject.fixedMaxFrameBytes
 }
 
+// slopzero-ignore deleted-invariant: it checked `config.telefuncFiles`, which is gone
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 
