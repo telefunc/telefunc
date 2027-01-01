@@ -22,7 +22,12 @@ type DocName = {
 type OpenDoc = DocName & (DocStore | { load?: undefined; save?: undefined })
 
 /** Which doc, where it is stored and how often the room had closed it when the app opened it. */
-type DocHome = DocName & { inc: string; store: AppStore | null; closes: number | null }
+type DocHome = DocName & {
+  inc: string
+  store: AppStore | null
+  closes: number | null
+  edits?: 'pending' | 'included'
+}
 
 // On the doc itself, as an app and a library of its may each load a copy of this package
 const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
@@ -30,7 +35,6 @@ const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
 /** A Yjs doc that a telefunction can return: every page and server that opens the same `name` in the same room shares
  *  it. */
 class Doc extends PageDoc {
-  private edited = false
   /** @internal */
   readonly [HOME]: DocHome;
   /** @internal `null` until `Doc.allow()` is called. */
@@ -42,13 +46,13 @@ class Doc extends PageDoc {
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === HeldDocs.origin) return
-      this.edited = true
+      home.edits = 'pending'
       ServerDoc.getOrCreate(home).edit(this, update)
     })
   }
 
   protected override async disconnect(): Promise<void> {
-    if (this.edited) await ServerDoc.saveBeforeLeave(this)
+    if (this[HOME].edits) await ServerDoc.saveBeforeLeave(this)
     if (!this.isClosed) this._close(null)
   }
 

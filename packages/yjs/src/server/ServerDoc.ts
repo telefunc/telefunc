@@ -1,5 +1,6 @@
 export { HOME, ServerDoc }
 
+import { RoomError } from '@telefunc/room'
 import type { PartEnd } from '@telefunc/room/__internal/server'
 import { NetworkError } from 'telefunc'
 import { getOrCreate, handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
@@ -60,8 +61,15 @@ class ServerDoc {
 
   static async saveBeforeLeave(held: Doc): Promise<void> {
     // The app may still hold the edited doc after this server let go of its copy.
-    const copy = ServerDoc.getOrCreate(held[HOME])
-    await copy.opening
+    const home = held[HOME]
+    const copy = ServerDoc.getOrCreate(home)
+    try {
+      await copy.opening
+    } catch (error) {
+      // The host has the edits an idle copy let go of, and the room waits for it to save.
+      if (home.edits === 'included' && error instanceof RoomError && error.code === 'ROOM_CLOSED') return
+      throw error
+    }
     if (!copy.include(held)) return
     if (copy.servers.isHost) return await copy.save()
     await copy.handIn()
@@ -168,6 +176,7 @@ class ServerDoc {
     const isNew = this.heldDocs.add(held, this.doc)
     if (isNew && hadContent) update = Y.encodeStateAsUpdate(held)
     if (update) Y.applyUpdate(this.doc, update, held)
+    if (home.edits === 'pending') home.edits = 'included'
     return true
   }
 
