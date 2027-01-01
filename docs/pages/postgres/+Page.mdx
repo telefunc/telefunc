@@ -57,16 +57,16 @@ installPostgres(sql)
 ```
 :::
 
-Telefunc creates the `telefunc` schema on first use. If your role can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
+Telefunc creates its tables in the `telefunc` schema.
 
 - **In Postgres:** allow up to five more connections per server, in addition to your pool.
 - **In your load balancer:** enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
 ## Errors
 
-Room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Postgres to come back. If they time out, they reject with a `BackendError`. Read <Link href="/redis#errors">`err.code` and `err.message`</Link>. If a write may have gone through, check the current state before trying again.
+Room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Postgres to come back. Then they reject with a `BackendError`, with the <Link href="/redis#errors">same codes as with Redis</Link>.
 
-After a normal restart, your servers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. A crash clears the messages kept for replay. With the default Postgres settings, you can also lose up to about 0.6 seconds of recent messages and room changes. This doesn't affect the durability of your app's own writes.
+If Postgres crashes, up to about 0.6 seconds of the latest messages and room changes can be lost. Your own tables stay as durable as before.
 
 ## Try it
 

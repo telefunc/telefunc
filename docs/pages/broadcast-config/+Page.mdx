@@ -15,13 +15,13 @@ config.broadcast.reconnectTimeout = 120_000
 
 | Setting | Default | What it limits |
 |---|---|---|
-| `reconnectTimeout` | `60_000` | How long to keep messages and wait for room calls to resume (ms) |
+| `reconnectTimeout` | `60_000` | How long to keep messages and let room calls wait (ms) |
 | `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
-| `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
+| `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages. Up to twice that on Redis |
 
 When your server reconnects in time, it receives the messages it missed in order, within the memory limits. With Postgres or Redis, it also sends what it queued while disconnected. Messages sent with `lossy: true` can be skipped.
 
-In a <Link href="/room">room</Link>, `maxKeyMemory` applies separately to the room's messages, each participant's incoming private messages and each of their tracks. On Redis, a key can use up to twice `maxKeyMemory`. With Postgres or Redis, one message can be up to 28 MiB.
+In a <Link href="/room">room</Link>, `maxKeyMemory` applies separately to the room's messages, each participant's incoming private messages and each of their tracks. With Postgres or Redis, one message can be up to 28 MiB.
 
 ## Know when messages were missed
 
