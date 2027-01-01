@@ -4,13 +4,13 @@ A file is an argument like any other. Pass the [`File`](https://developer.mozill
 
 ## Upload a file
 
-Create a folder for the files:
+Create a folder in the root of your app.
 
 ```bash
 mkdir uploads
 ```
 
-Save each one there:
+Save each file as it arrives.
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -51,7 +51,11 @@ export function FileUpload() {
 }
 ```
 
-`file.stream()` reads the file while it arrives, so a large one doesn't fill your server's memory. For a small one, use `await file.text()` or `await file.arrayBuffer()`.
+Import `{ FileUpload }` from `./FileUpload` and render `<FileUpload />` on your page.
+
+Pick a file and click **Upload**. You'll see **Saved** and its name.
+
+For a small file, you can also read it all at once with `await file.text()` or `await file.arrayBuffer()`.
 
 ## Show the progress
 
@@ -104,7 +108,11 @@ export function Upload() {
 }
 ```
 
+Render `<Upload />` and pick a file. The progress bar fills and the page shows how many bytes you saved.
+
 ## Upload several files
+
+Add this function next to the first `onUpload()`.
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -114,6 +122,35 @@ export async function onUploadPhotos(photos: File[]) {
   return await Promise.all(photos.map((photo) => onUpload(photo)))
 }
 ```
+
+Replace the first form to let people choose several files.
+
+```tsx
+// FileUpload.tsx
+// Environment: client
+
+import { useState } from 'react'
+import { onUploadPhotos } from './FileUpload.telefunc'
+
+export function FileUpload() {
+  const [uploaded, setUploaded] = useState<string[]>([])
+
+  async function upload(form: FormData) {
+    const photos = form.getAll('file').filter((file) => file instanceof File)
+    setUploaded(await onUploadPhotos(photos))
+  }
+
+  return (
+    <form action={upload}>
+      <input name="file" type="file" multiple required />
+      <button>Upload</button>
+      {uploaded.length > 0 && <output>Saved {uploaded.join(', ')}</output>}
+    </form>
+  )
+}
+```
+
+Choose two files and click **Upload**. Both names appear next to the button.
 
 {/*
 TODO/after-merge: remove & update TO-DO
