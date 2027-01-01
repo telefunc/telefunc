@@ -133,7 +133,7 @@
     "@prisma/orm-target-sqlite": "8.0.1-ea.0",
     "@prisma/orm-toolchain": "8.0.1",
     "@tanstack/query-core": "^5.101.0",
-    "@types/node": "^24.0.4",
+    "@types/node": "^26.1.2",
     "@types/pg": "8.20.4",
     "@types/pg-cursor": "2.7.2",
     "drizzle-orm": "0.45.4",

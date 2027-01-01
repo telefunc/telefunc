@@ -143,9 +143,7 @@
   },
   "files": [
     "dist/",
-    "*.d.ts",
-    "react-streaming/*.d.ts",
-    "*.js"
+    "*.d.ts"
   ],
   "keywords": [
     "rpc",
