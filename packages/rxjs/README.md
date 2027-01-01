@@ -32,6 +32,7 @@ export async function onStockPrice(symbol: string) {
 // Environment: client
 
 import { filter, take } from 'rxjs'
+import { onStockPrice } from './StockPrice.telefunc'
 
 const price$ = await onStockPrice('AAPL')
 price$.pipe(

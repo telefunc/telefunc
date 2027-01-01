@@ -9,6 +9,7 @@ Give your telefunctions what they need to know about a request, such as the sign
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
 
 async function middleware(request: Request, next: () => Promise<Response>) {
   const user = await getUser(request.headers)
@@ -27,7 +28,6 @@ When you call a telefunction yourself, for example in a test:
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
-import { getUser } from './auth'
 import { onLoad } from './TodoList.telefunc'
 
 const todos = await provideTelefuncContext({ user }, () => onLoad())

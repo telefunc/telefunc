@@ -10,10 +10,10 @@ What `await onNewTodo()` throws in the browser. Import the classes from `telefun
 
 | Error | When |
 |---|---|
-| <Link href="/Abort">`Abort`</Link> | Your server refused the call with `throw Abort(value)`. Your value is in `err.abortValue`. |
+| <Link href="/Abort">`Abort`</Link> | Your server refused the call with `throw Abort(value)`, and `err.abortValue` is the value. Or you <Link href="/close#abort">cancelled</Link> it. |
 | `ShieldValidationError` | An argument <Link href="/shield">doesn't fit</Link>. If a schema refused it, its messages are in `err.issues`. |
 | `NetworkError` | Your server can't be reached. With `err.needsReload`, the page is older than your server and must reload. |
-| `Error` | A bug on your server. The details are in its log and in <Link href="/onBug">`onBug()`</Link>. |
+| `Error` | A bug on your server, with the details in its log and in <Link href="/onBug">`onBug()`</Link>. Or the arguments are larger than <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>. |
 
 ## Channels, broadcasts and rooms{#channels}
 
@@ -25,11 +25,12 @@ What `await onNewTodo()` throws in the browser. Import the classes from `telefun
 | `NetworkError` | The page was <Link href="/delivery#reconnection">away too long</Link>. Call the telefunction again. `err.isChannel` is `true`. |
 | `ChannelClosedError` | You sent on a closed channel. Call the telefunction again. |
 | `ChannelOverflowError` | You send faster than the other side reads. Await each `send()`. Only this message failed, and the channel stays open. |
-| `ChannelOverflowError` in `onClose()` | A page fell too far behind a broadcast. Subscribe again, or send with `lossy: true`. |
+| `ChannelOverflowError` in `onClose()` | The page fell too far behind. Call the telefunction again, or send with `lossy: true`. |
+| `ShieldValidationError` | What you sent <Link href="/shield">doesn't fit</Link> the type. |
 
 ## `BackendError`{#backenderror}
 
-Postgres, Redis or the Durable Object couldn't run a <Link href="/room">room</Link> call or a `publish()` on your server. Import it from `telefunc`. The browser gets an `Error`.
+Postgres, Redis or the Durable Object couldn't run a <Link href="/room">room</Link> call or a `publish()` on your server. Import it from `telefunc`. The browser gets an `Error`, or a `RoomError` with the code `INTERNAL` from a room.
 
 | `err.code` | When |
 |---|---|

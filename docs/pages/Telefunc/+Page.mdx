@@ -72,7 +72,20 @@ You can pass every request to `await telefunc.serve()`:
 | `telefunctions` | Your functions, if you use Telefunc <Link href="/start/object">without a plugin</Link> |
 | `client` | The <Link href="/createClient#server-side-rendering">`createClient()`</Link> client that calls them directly while your server renders a page |
 
-See the <Link href="/stream/cloudflare#configuration">Cloudflare Workers options</Link>.
+### On Cloudflare Workers{#cloudflare}
+
+<div className="settings">
+
+| Option | Default | What it's for |
+|---|---|---|
+| `context` | | A function `(request, env) => context` for <Link href="/getContext">`getContext()`</Link> |
+| `scale` | `1` | The number of Durable Objects for each region that hold people's connections |
+| `locationFallback` | `'weur'` | The [region](https://developers.cloudflare.com/durable-objects/reference/data-location/) for people from a region you left out |
+| `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
+| `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
+| `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
+
+</div>
 
 ## See also
 

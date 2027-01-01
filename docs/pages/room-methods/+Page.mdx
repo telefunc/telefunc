@@ -2,200 +2,160 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server & client.
 
-To open your first room, follow the <Link href="/room">Rooms guide</Link>.
+To build with rooms, follow the <Link href="/room">guide</Link>.
 
 ## `Room.*`{#room-static}
 
-Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
-
-If your server loses its connection to the store, room calls wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for it to come back.
+On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
 
 | Method | Description |
 |---|---|
-| `Room.create(id, options?)` | Create a room. Throws if it exists. |
-| `Room.get(id, { tail? }?)` | Get a room by ID, or `null` if it doesn't exist. |
-| `Room.getOrCreate(id, options?)` | Get a room, or create it. Also takes `tail`. |
-| `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(room, options?)` | Join without getting the room first, with the options of <Link href="#room">`room.join()`</Link>. A page you return the participant to can listen, reply and leave. |
-| `Room.host(room, run)` | Run `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the remote participant. |
-| `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
-| `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replace / update the room's `meta`. |
-| `Room.getParticipants(room, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
-| `Room.publish(room, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
-| `Room.send(room, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
-| `Room.removeParticipant(room, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
-| `Room.close(room)` | Save its <Link href="/yjs#close-a-document">documents</Link> and close the room for everyone. |
+| `Room.create(id, options?)` | Creates a room. Throws if it exists. |
+| `Room.get(id, { tail? }?)` | The open room, or `null`. |
+| `Room.getOrCreate(id, options?)` | The open room, or a new one. |
+| `Room.allow(room, permissions)` | Sets <Link href="#room-allow-permissions">what the page may do</Link>. Call it once, before you return the room. |
+| `Room.join(room, options?)` | <Link href="#join-options">`room.join()`</Link> without getting the room first. |
+| `Room.host(room, run)` | Runs `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the host. |
+| `Room.list({ prefix? }?)` | The open rooms: `{ id, meta, count, isEmpty }` each. |
+| `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replaces / merges the room's `meta`. |
+| `Room.getParticipants(room, { identity? }?)` | `{ id, identity, meta, joinedAt, isConnected }` of each participant. |
+| `Room.publish(room, message)` | Sends to everyone. Resolves to `{ seq, timestamp }`. |
+| `Room.send(room, target, message)` | Sends to `{ id }` or `{ identity }`. Resolves to `{ seq, timestamp }`, or to a list of them for an identity. |
+| `Room.removeParticipant(room, target)` | Removes `{ id, reason? }` or `{ identity, reason? }`. |
+| `Room.close(room)` | Saves the room's <Link href="/yjs">documents</Link> and closes it for everyone. |
 
-`options` holds the room's `meta` and its <Link href="#timeouts">timeouts</Link>.
+### Room options{#room-options}
 
-When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
+| Option | Default | Description |
+|---|---|---|
+| `meta` | `{}` | The room's own data. |
+| `departureTimeout` | `20_000` | How long the room stays after the last person is gone (ms). `Infinity` keeps it. |
+| `emptyTimeout` | `300_000` | The same for a room that nobody joined (ms). |
+| `tail` | `false` | Holds new messages without a track until the page subscribes. |
+
+To change a timeout for all rooms, set `roomConfig.departureTimeout` or `roomConfig.emptyTimeout`, from `@telefunc/room`.
+
+`tail` holds messages for 60 seconds until you return the room, and for 60 more until the page subscribes. They count toward the <Link href="/channel-config">channel memory limits</Link>. When those are reached, the oldest ones go first.
 
 ## `room`{#room}
 
 | Method | Description |
 |---|---|
-| `join({ meta?, selfDelivery? }?)` | Returns your participant. Set `selfDelivery: false` to skip your own publishes. |
-| `join({ identity?, hidden?, unique? })` | Server-side: join with a user ID, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
-| `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`. The callback gets the new snapshot. |
-| `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
-| `getParticipants()` | The participants. |
-| `getParticipant(id)` | One participant, or `null`. |
-| `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
-| `onJoin(cb)` / `onLeave(cb)` | Someone joined or left. Receives `participant` on join and `(participant, err)` on leave. |
-| `subscribe(cb, { track? }?)` | Receive messages sent without a track or on the selected track. |
-| `subscribeBinary(cb, { track? }?)` | Receive `Uint8Array` frames from all tracks or the selected track. |
-| `messages({ signal? }?)` | Read default-track messages and all binary frames with `for await`. Each item has `{ type, data, info }`. |
-| `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
-| `onClose(cb)` | Call `cb(err)` when the room closes or the page's view ends. |
-| `onDisconnect(cb)` / `onReconnect(cb)` | The page lost its connection or got it back. |
+| `join(options?)` | Resolves to your participant, <Link href="#me">`me`</Link>. |
+| `snapshot()` | `{ id, meta, count, isClosed, isConnected, participants }` |
+| `onChange(cb)` | `cb(snapshot)` when something in the snapshot changed. |
+| `onPresence(cb)` | `cb(people)` with the list of `{ participant, state }`, now and on each change. |
+| `getParticipants()` / `getParticipant(id)` | All participants / one, or `null`. |
+| `getParticipants({ hidden: true })` | The hidden participants. Only on your server. |
+| `onJoin(cb)` / `onLeave(cb)` | `cb(participant)` / `cb(participant, err)` |
+| `subscribe(cb, { track? }?)` | `cb(message, info)` for messages without a track, or on this track. |
+| `subscribeBinary(cb, { track? }?)` | `cb(bytes, info)` for bytes on all tracks, or on this track. |
+| `messages({ signal? }?)` | `{ type, data, info }` of messages without a track and of all bytes, in a `for await` loop. |
+| `onEmpty(cb)` | `cb()` when the last participant left. |
+| `onClose(cb)` | `cb(err)` when the room closed. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | The page lost its connection / got it back. |
 
-To stop listening, call the function you get back. To remove several listeners together, pass `{ signal: controller.signal }` after each callback and call `controller.abort()`.
+Every `on…()`, `subscribe…()` and `listen()` returns a function that stops it, and takes `{ signal }` as the last argument.
 
-Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`.
+| Property | Description |
+|---|---|
+| `id`, `meta` | The room's ID and data. |
+| `count`, `isEmpty` | How many participants it has. |
+| `isConnected` | `false` while the page reconnects. |
+| `isClosed` | `true` once it closed. |
 
-For `onClose()` and all `onLeave()` callbacks, `err` is `null` on a normal close or departure. Removing a participant gives them an `Abort` with the reason in `err.abortValue` (`'replaced'` for `unique: 'replace'`). Removing the page's last participant closes its view with that error.
+On your server, a room stays current while you listen to it or have joined it.
 
-If the connection ends with a <Link href="/errors#channels">channel error</Link>, or the server <Link href="/broadcast-config">missed messages</Link> and reports a `NetworkError`, call your telefunction again to get the room.
+### Join options{#join-options}
 
-Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, <Link href="/delivery#reconnection">`isConnected`</Link>.
+| Option | Default | Description |
+|---|---|---|
+| `meta` | `{}` | What everyone sees of you. Required if your type has required fields. |
+| `selfDelivery` | `true` | Whether `room.subscribe()` gets your own messages. |
+| `identity` | `null` | The user's ID. Only on your server. |
+| `unique` | | With an `identity` that's in the room already, `'reject'` returns `null` and `'replace'` removes the other. Only on your server. |
+| `hidden` | `false` | Leaves you out of the list, and without a presence. Only on your server. |
 
-The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
+### `info`
 
-## `me`
+| Field | Description |
+|---|---|
+| `from` | The sender: `{ id, identity, meta }`. `null` for `Room.publish()`. |
+| `seq` | Counts the messages, separately for each sender on a track. It jumps when `lossy` skipped one. |
+| `timestamp` | When it was sent (ms). |
+| `track`, `meta` | The track, and the `meta` that came with the bytes. |
+
+### `err`
+
+| `onClose(err)` and `onLeave(err)` | Why |
+|---|---|
+| `null` | They left, or the room closed. |
+| `Abort` | Your server removed them or refused the page. `err.abortValue` is the reason, and `'replaced'` for `unique: 'replace'`. |
+| `NetworkError` | The connection is gone, or your server <Link href="/broadcast-config">missed messages</Link>. |
+| `ChannelOverflowError` | The page fell too far behind. |
+
+## `me`{#me}
 
 | Method | Description |
 |---|---|
-| `publish(message, options?)` | Send to everyone, with these <Link href="#message-options">options</Link>. |
-| `publishBinary(data, options?)` | Send binary to everyone. Also takes `meta` for the frame. Without `track`, on the track `'main'`. |
-| `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
-| `listen(cb)` | Receive private messages with `cb(message, { from })`. Return a value to reply or `undefined` to listen without replying. |
-| `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
-| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second, 4 KiB at most. Use `setPresence(null)` to clear it. |
-| `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
-| `leave()` | Wait for messages already on their way, then leave. To check that your last message went through, await `publish()` first. |
-| `onLeave(cb)` | Call `cb(err)` when you leave. See <Link href="#room">the room callbacks</Link>. |
-| `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
+| `publish(message, options?)` | Sends to everyone. Resolves to `{ seq, timestamp }`. |
+| `publishBinary(bytes, options?)` | The same for bytes. Without a `track`, on `'main'`. |
+| `send(to, message, { ack? }?)` | Sends to a participant or its ID. Resolves to `{ seq, timestamp }`, or to the reply with `ack: true`. |
+| `listen(cb)` | `cb(message, { from })` for private messages. What it returns is the reply, `undefined` is none. |
+| `setMeta(meta)` / `updateMeta(meta)` | Replaces / merges your `meta`. `undefined` removes a field. |
+| `setPresence(state)` / `updatePresence(state)` | Replaces / merges your presence, up to 4 KiB. `setPresence(null)` removes it. |
+| `onChange(cb)` | `cb()` when your `meta`, `isConnected` or `demand` changed. |
+| `leave()` | Leaves once the messages on their way are sent. |
+| `onLeave(cb)` | `cb(err)` when you left or were removed. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | Your connection dropped / is back. |
 
-Use `undefined` in `updateMeta()` or `updatePresence()` to remove an optional field.
+Properties: `id`, `meta`, `identity`, `presence`, `selfDelivery`, `isConnected`, and `demand`, the list of your tracks that someone receives: `{ track, watchers, watcherCount }` each. The count includes people who watch without having joined.
 
-Properties: `id`, `meta`, `identity`, `selfDelivery`, `presence`, `isConnected` and `demand`.
+### Message options{#message-options}
 
-## Other participants
+| Option | Default | Description |
+|---|---|---|
+| `track` | | A name of up to 255 bytes. Only who subscribes to it gets the message. |
+| `lossy` | `false` | Skips to the newest for someone who falls behind. `publish()` needs a `track` for it. |
+| `retain` | `false` | Also sends it to who subscribes later: the last one, and on a track the last one of each participant. |
+| `meta` | `null` | Data that goes with the bytes, up to 65,535 bytes. Only for `publishBinary()`. |
+
+## Participants
+
+Everyone else in the room, from `room.getParticipants()`, `snapshot()` or `onJoin()`:
 
 | Method | Description |
 |---|---|
-| `subscribe(cb, { track? }?)` | Receive this participant's messages sent without a track or on the selected track. |
-| `subscribeBinary(cb, { track? }?)` | Receive this participant's frames from all tracks or the selected track. |
-| `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / they left, with `cb(err)`. |
-| `onPresence(cb)` | Receive this participant's state or `null`, then updates until they leave. |
-| `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
+| `subscribe(cb, { track? }?)` | <Link href="#room">`room.subscribe()`</Link> for this participant only. |
+| `subscribeBinary(cb, { track? }?)` | The same for bytes. |
+| `onPresence(cb)` | `cb(state)` now and on each change, `null` without one. |
+| `onChange(cb)` | `cb()` when their `meta` or connection changed. |
+| `onLeave(cb)` | `cb(err)` when they left. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | Their connection dropped / is back. |
 
-Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected`.
+Properties: `id`, `meta`, `identity`, `joinedAt` (ms), `isConnected`. Compare two participants by `id`.
 
 ## `Room.allow()` permissions
 
-Permissions apply to the page. Your server can act without them. Allow an action with `true` or a function that returns `true`.
+Each is `true`, or a function that returns `true` to allow the call. What you leave out is refused.
 
-Returning `false` rejects that call with `RoomError` code `NOT_ALLOWED`, except for presence. Throwing <Link href="/Abort#close-everything">`Abort(value)`</Link> closes everything the telefunction returned to that page.
-
-| Permission | Description |
+| Permission | The page's calls |
 |---|---|
-| `join(member)` | `room.join()`. |
-| `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
-| `send(from, to, message)` | `me.send()`. |
-| `meta(from, meta)` | A join with nonempty `meta`, `me.setMeta()` or `me.updateMeta()`. You get the whole new value. The old one is `from.meta`, or `null` on join. |
-| `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
+| `join(member)` | `room.join()` |
+| `publish(from, message, { track })` | `me.publish()`, `me.publishBinary()`. `track` is `null` without one. |
+| `send(from, to, message)` | `me.send()` |
+| `meta(from, meta)` | `me.setMeta()`, `me.updateMeta()` and `join({ meta })`. `meta` is the whole new value, `from.meta` the old one, `null` on join. |
+| `presence(from, presence)` | `me.setPresence()`, `me.updatePresence()`. Can't be async. A refused one doesn't throw. |
 
-A page needs `join` and `meta` to join with metadata. Include every required field. Use the server-set `identity` for permission checks.
+A refused call throws a <Link href="/errors#roomerror">`RoomError`</Link> with the code `NOT_ALLOWED`. Leaving, listening, replying and removing your presence are always allowed.
 
-Listening, replying to a private message, clearing your presence and leaving need no permission.
-
-> In a listener on the server, use the values you got from <Link href="/getContext">`getContext()`</Link> in your telefunction.
-
-The hooks run for your server's participants too:
-
-| Hook | Description |
+| Hook | When |
 |---|---|
-| `onAfterJoin(member, { joinedAt })` | After a join. |
-| `onAfterPublish(from, message, info)` | After a message or a binary frame to everyone. `info` is `{ seq, timestamp, track }`. |
-| `onAfterSend(from, to, message, info)` | After a private message. `info` is `{ seq, timestamp }`. |
-
-## Message options
-
-These work with `me.publish()` and `me.publishBinary()`:
-
-| Option | What it does |
-|---|---|
-| `track: 'ship'` | Sends on a named track. People get it by subscribing with the same `{ track }`. |
-| `lossy: true` | Someone who falls behind skips to the newest message. Name a track for `publish()`. When a message is skipped, `info.seq` jumps. |
-| `retain: true` | Also sends the message to people who subscribe later. The room keeps the last retained message without a track, and one per participant per track while they stay in the room. |
-
-To record or encode something only while someone is watching, read `me.demand`:
-
-```ts
-// Video.ts
-// Environment: client
-
-const updateCamera = () => setCameraActive(me.demand.some(({ track }) => track === 'camera'))
-updateCamera()
-me.onChange(updateCamera)
-```
-
-Each entry has the `track`, its `watchers`, and a `watcherCount` that includes people who watch without having joined. The array stays the same until its contents change.
-
-### Frames of a camera or microphone{#frames}
-
-Send each frame that you encode with `publishBinary()`, on one track per device:
-
-```ts
-// Video.ts
-// Environment: client
-
-encodeCamera((frame, isKeyframe) => {
-  me.publishBinary(frame, {
-    track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe,
-  })
-})
-
-room.subscribeBinary((frame, { from, meta }) => {
-  showVideo(from.id, frame, meta)
-}, { track: 'camera' })
-```
-
-Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. If decoding needs every frame since the keyframe, number the frames in `meta` and wait for the next keyframe after a gap.
-
-## Load messages without a gap{#tail}
-
-With `tail: true`, the room holds messages sent without a track while your telefunction <Link href="/room#keep-the-chat-history">loads the history</Link>:
-
-```ts
-// Chat.telefunc.ts
-// Environment: server
-
-const room = await Room.getOrCreate('general', { tail: true })
-```
-
-Return the room within 60 seconds. The page then has another 60 seconds to call `room.subscribe()`. If the <Link href="/channel-config">channel memory limits</Link> (`maxMemory` and `maxChannelMemory`) are reached, the room drops the oldest messages first and logs it.
-
-## Timeouts
-
-A room closes by itself once nobody has it open. Change how long it waits:
-
-```ts
-// server.ts
-// Environment: server
-
-import { roomConfig } from '@telefunc/room'
-
-roomConfig.emptyTimeout = 300_000    // When nobody ever joined (ms, default)
-roomConfig.departureTimeout = 20_000 // After the last participant left (ms, default)
-```
-
-To change it for one room, pass `emptyTimeout` or `departureTimeout` to `Room.create()` or `Room.getOrCreate()`. With both set to `Infinity`, the room stays open until you call `Room.close()`.
+| `onAfterJoin(member, { joinedAt })` | Someone joined. |
+| `onAfterPublish(from, message, info)` | A message went to everyone. `info` is `{ seq, timestamp, track }`. |
+| `onAfterSend(from, to, message, info)` | A private message arrived. `info` is `{ seq, timestamp }`. |
 
 ## See also
 
 - <Link href="/room" />
 - <Link href="/errors#roomerror">`RoomError`</Link>
-- <Link href="/channel" />
-- <Link href="/stream/scale" />

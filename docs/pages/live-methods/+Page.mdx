@@ -17,7 +17,7 @@ What the page gets from `const todos = await onLoad()`:
 | `todos.onDisconnect(cb)` / `todos.onReconnect(cb)` | The page lost its connection or got it back |
 | `todos.isConnected` | Whether updates arrive right now |
 | `todos.isClosed` | `true` once the query ended |
-| `todos.close()` | Stops listening |
+| `todos.close()` / `todos.closed` | Stops listening / a promise of why it ended, `null` after `close()` |
 
 ## `watch()`
 
@@ -38,6 +38,8 @@ A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, fr
 | `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
 
 Each returns the same client with `.live()` at the end of every query, also of raw SQL. Only raw SQL in Drizzle with `better-sqlite3`, `bun:sqlite` or `node:sqlite` doesn't have it.
+
+If two databases have tables with the same names, name each one: `liveDrizzle(db, { name: 'shop' })`. The option comes last in all of them.
 
 ## See also
 

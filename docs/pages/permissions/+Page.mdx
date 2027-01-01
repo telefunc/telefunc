@@ -43,4 +43,6 @@ Pass a value, such as `throw Abort('signed-out')`. It reaches the browser, where
 
 Check before you return a stream, a channel or a live query. For a room or a document, also say what each person can do in it, with <Link href="/room#decide-what-people-can-do">`Room.allow()`</Link> and <Link href="/yjs#control-who-can-edit">`Doc.allow()`</Link>.
 
+To close what someone has open when you take their access away, use <Link href="/getContext#abort">`getContext().abort()`</Link>.
+
 Next, <Link href="/validation">check what people type</Link>.

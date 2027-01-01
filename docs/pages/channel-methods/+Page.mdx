@@ -9,14 +9,16 @@ To send your first message, follow <Link href="/channel">the guide</Link>.
 ```ts ts-only
 // Environment: server
 
+import { Channel } from 'telefunc'
+
 const channel = new Channel<FromPage, FromServer>({ id, ack })
 return channel.client // What the page gets
 ```
 
-| Option | What it does |
-|---|---|
-| `id` | A name of your own. By default, a random UUID. |
-| `ack` | `true` makes every `send()` wait for an answer. Pass `{ ack: false }` to skip one. For `sendBinary()`, ask on each send. |
+| Option | Default | What it does |
+|---|---|---|
+| `id` | A random UUID | The channel's `id`. It must be unique. |
+| `ack` | `false` | `true` makes every `send()` wait for the answer. `sendBinary()` needs it on each send. |
 
 ## Methods
 
@@ -30,7 +32,7 @@ return channel.client // What the page gets
 | `sendBinary(data, { lossy: true })` | Send binary where only the newest message matters. |
 | `listen(cb)` | Receive messages. Return a value to ack. Returns an unlisten function. |
 | `listenBinary(cb)` | Receive binary. Return a value to ack. Returns an unlisten function. |
-| `messages({ signal })` | Receive text and binary messages in a `for await` loop. |
+| `messages({ signal? }?)` | `{ type, data }` of text and binary messages, in a `for await` loop. |
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. |
@@ -39,7 +41,7 @@ return channel.client // What the page gets
 | `isClosed` | `true` once the channel starts closing. |
 | `opened` | Promise that resolves when the channel opens. |
 | `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
-| `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
-| `abort(value?)` | Terminate immediately. |
+| `close({ timeout? }?)` | Close once the pending messages arrived, within 5 seconds by default. Resolves with `null`, or with the error it ended with. |
+| `abort(value?)` | Close immediately. The other side gets an `Abort` with the value. |
 
 The two listen methods and all the `on…()` methods return a function that removes the callback. You can also pass `{ signal }` as the second argument to remove it on abort.

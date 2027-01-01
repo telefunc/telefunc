@@ -75,6 +75,7 @@ const httpResponse = await serve({ request, context })
 | `statusCode` | `200 \| 400 \| 403 \| 409 \| 413 \| 422 \| 500` | HTTP status code |
 | `headers` | `[string, string][]` | Response headers |
 | `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, Deno, etc.) |
+| `getReadableNodeStream()` | `Readable` | Node.js stream |
 | `pipe(writable)` | `Promise<void>` | Pipe to Node.js writable (Express, Fastify) |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
 | `err` | `unknown` | The error behind a `500`, otherwise `undefined`. See <Link href="/error-handling" />. |

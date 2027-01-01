@@ -54,8 +54,8 @@ It also works after the telefunction returned: in a function you returned, a cha
 // Inside onJoinChat(), after checking who signed in
 Room.allow(room, {
   join: true,
-  publish: async (from, message) => {
-    if (await isBanned(user.id)) throw Abort('banned') // Closes the room for this page
+  publish: (from, message) => {
+    if (bannedUsers.has(from.identity)) throw Abort('banned') // Closes the room for this page
     return Message.safeParse(message).success // false refuses only this message
   },
 })

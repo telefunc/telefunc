@@ -89,7 +89,7 @@ Your server saves the whole document about two seconds after an edit and when th
 
 The server calls `load` when it opens the document and before each save. Read the latest bytes from your primary database.
 
-> The same `load` and `save` run for everyone. Use the `docId` from your telefunction. `getContext()` isn't available in either callback.
+> One person's `load` and `save` run for everyone who has the document open, so use the `docId` in them, never the `user`.
 
 ## Show who's writing{#show-whos-writing}
 
@@ -144,23 +144,52 @@ const extensions = [
 
 ## Decide who may read and edit{#control-who-can-edit}
 
-A page can read what you return, and edit it only if you allow it. Pass functions to check again while the document is open:
+Check it once, when the page opens the document. To take the access away later, end the call:
 
-```ts
+```ts ts-only
 // Editor.telefunc.ts
 // Environment: server
 
-import { getSignedInUser } from './getSignedInUser'
+import { Abort, Broadcast, getContext } from 'telefunc'
+
+export async function onOpenDoc(docId: string) {
+  const user = getSignedInUser()
+  if (!(await canOpen(user, docId))) throw Abort()
+
+  const { abort, onClose } = getContext()
+  onClose(Broadcast.subscribe(`access:${user.id}`, () => abort())) // [!code highlight]
+
+  // ... open the document as above
+  Doc.allow(doc, { edit: await canEdit(user, docId) }) // [!code highlight]
+  return { doc }
+}
+```
+
+Where you change someone's access, close what they have open:
+
+```ts ts-only
+// Members.telefunc.ts
+// Environment: server
+
+await Broadcast.publish(`access:${userId}`, null)
+```
+
+The page's `doc.onClose()` gets an <Link href="/Abort">`Abort`</Link>. Without `edit`, a page can only read.
+
+### Check what people write{#moderate}
+
+Pass a function, and `after` is the document with the change in it:
+
+```ts ts-only
+// Editor.telefunc.ts
+// Environment: server
 
 Doc.allow(doc, {
-  read: () => canOpen(user, docId),
-  edit: () => canEdit(user, docId),
+  edit: ({ after }) => after.getText('content').length < 100_000,
 })
 ```
 
-Your server checks `read` before sending changes and `edit` before applying them. If `read` returns `false`, the document closes on that page. Throwing <Link href="/Abort#close-everything">`Abort(reason)`</Link> in either rule closes everything the telefunction returned to that page.
-
-If `edit` refuses a change or an individual edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes it:
+It runs for every letter, so don't wait for a database in it. If it returns `false`, or an edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes the change:
 
 ```ts
 // Editor.ts
@@ -168,25 +197,6 @@ If `edit` refuses a change or an individual edit is <Link href="/config#maxpaylo
 
 doc.onError(() => toast('Your last changes were undone'))
 ```
-
-### Moderate what people write
-
-In your `edit` rule, `after` is the document with the change in it:
-
-```ts ts-only
-// Editor.telefunc.ts
-// Environment: server
-
-Doc.allow(doc, {
-  read: () => canOpen(user, docId),
-  edit: async ({ after }) => {
-    if (!(await canEdit(user, docId))) return false
-    return !isSpam(after.getXmlFragment('default').toString())
-  },
-})
-```
-
-Other people can keep editing while your check runs.
 
 ## Several documents in one app{#choose-your-rooms-and-documents}
 

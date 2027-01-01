@@ -14,7 +14,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 ## Live data and collaboration
 
 - /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
-- /room — chat history, presence, online users, shared cursors, private messages, moderation
+- /room — chat, who is online, cursors, Room.allow() with Zod, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
 - /room-host — multiplayer game loop, bots, Room.host(), failover
 - /yjs — collaborative editing, TipTap, carets, doc.awareness(), Doc.open(), persistence, edit permissions
 - /channel — two-way messages between one page and the server, acknowledgements, bytes, connection status
@@ -61,14 +61,14 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 
 ## Calls and connections
 
-- /Telefunc — new Telefunc(), server middleware, runtime imports, telefunc.serve(), WebSocket setup
+- /Telefunc — new Telefunc(), server middleware, runtime imports, telefunc.serve(), WebSocket setup, Cloudflare scale and jurisdiction
 - /serve — manual HTTP adapter, Request, req, response headers and streams
 - /createClient — typed client, server-to-server calls, Worker service bindings
 - /getContext — request context, TypeScript types, server-side close() and abort()
 - /provideTelefuncContext — set context for direct calls, middleware, SSR, tests
 - /withContext — cancel one call with AbortSignal, override headers, URL or transport
 - /live-methods — onChange(), onStale(), watch(), derived(), livePrisma(), liveDrizzle(), liveKysely()
-- /room-methods — Room.allow(), participants, identity, permissions, tracks, timeouts
+- /room-methods — every Room, room and me method, join options, message options, permissions, hooks
 - /yjs-methods — Doc.open(), Doc.allow(), Doc.close(), doc.leave(), doc.awareness()
 - /channel-methods — new Channel(), send(), listen(), messages(), close(), abort()
 - /broadcast-methods — Broadcast.publish(), Broadcast.subscribe(), new BroadcastChannel()

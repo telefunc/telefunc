@@ -234,21 +234,6 @@ Each region then has 4, and Telefunc spreads the people over them. Cloudflare [b
 
 With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North America gets three. Include `locationFallback` (by default `weur`) in the map: it takes the people from all other regions.
 
-## Options{#configuration}
-
-<div className="settings">
-
-| Option | Default | What it's for |
-|---|---|---|
-| `context` | | What <Link href="/getContext">`getContext()`</Link> returns |
-| `scale` | `1` | The number of Durable Objects for each region that hold people's connections |
-| `locationFallback` | `'weur'` | The [region](https://developers.cloudflare.com/durable-objects/reference/data-location/) for people from a region you left out |
-| `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
-| `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
-| `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
-
-</div>
-
 ## Workers Free
 
 Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per HTTP request. If your Worker exceeds the limit, Cloudflare stops it and returns error 1102.

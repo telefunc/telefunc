@@ -26,7 +26,7 @@ const redirects = {
   '/form-validation': '/validation',
   '/multiple-clients': '/createClient',
   '/tanstack-query': '/live#tanstack-query',
-  '/room-config': '/room-methods#timeouts',
+  '/room-config': '/room-methods#room-options',
   '/telefuncUrl': '/config#telefuncurl',
   '/headers': '/config#headers',
   '/fetch': '/config#fetch',

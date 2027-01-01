@@ -23,9 +23,10 @@ If you use them, update Node.js to 22.12, Vite to 8, Next.js to 16.5 and React t
 | `err.isAbort` | `err instanceof Abort` |
 | `err.isConnectionError` | `err instanceof NetworkError` |
 | `declare module 'telefunc'` | `declare global` |
+| `provideTelefuncContext(context)` | <Link href="/migration/provideTelefuncContext">`provideTelefuncContext(context, fn)`</Link> |
 | `maxPendingBytes`, `bufferLimit` | `maxChannelMemory` |
-| `telefunc/async_hooks`, `disableEtag` | Remove them |
-| `telefuncFiles`, `telefunc/babel`, `telefunc/webpack/loader` | Put your functions in <Link href="/start/object">one object</Link> |
+| `telefunc/async_hooks`, `disableEtag`, `config.telefuncUrl` on your server | Remove them |
+| `telefuncFiles`, `telefunc/babel`, `telefunc/webpack/loader` | Remove them. Without the Vite or Next.js plugin, put your functions in <Link href="/start/object">one object</Link> |
 
 </div>
 

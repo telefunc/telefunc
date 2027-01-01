@@ -28,6 +28,8 @@ const channel = await onClock()
 channel.listen((time) => showTime(time))
 ```
 
+The channel stays open after the telefunction returned, until either side calls `channel.close()` or the visitor leaves the page.
+
 To reach everyone who follows a topic, use a <Link href="/broadcast">broadcast</Link>. To see who's there, use a <Link href="/room">room</Link>.
 
 ## Send both ways{#typescript}
@@ -88,7 +90,7 @@ Await each `sendBinary()`, so that a slow receiver sets the pace:
 for (const frame of frames) await channel.sendBinary(frame)
 ```
 
-On the other side, use `channel.listenBinary((bytes) => …)`.
+On the other side, use `channel.listenBinary((bytes) => …)`. Await `send()` in the same way when you send a lot.
 
 ## Show the connection{#reconnection}
 
@@ -104,6 +106,8 @@ channel.onChange(() => {
   else showMessage('Connected')
 })
 ```
+
+After <Link href="/delivery#reconnection">a minute</Link> offline, it closes with a `NetworkError`. Call the telefunction again to open a new one.
 
 ## See also
 
