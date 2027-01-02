@@ -19,6 +19,7 @@ type Example = {
   name: string
   /** What comes out of it, for those who don't see the picture */
   outcome: string
+  /** A line has at most 45 characters: the font is as large as fits them. */
   browser: { code: string; lights: Light[] }
   server: { code: string; lights: Light[] }
   signals: Signal[]
@@ -106,14 +107,14 @@ const examples: Example[] = [
       code: `import { onLoad } from './App.telefunc'
 
 const live = await onLoad()
-show(live.data)
-live.onChange(() => show(live.data))`,
+show(live.data.length)
+live.onChange(() => show(live.data.length))`,
       lights: [calls, [3, 1.8, 2.1], [4, 3.3, 3.6], [4, 4.8, 5.1]],
     },
     server: {
       code: `export async function onLoad() {
-  const count = db.$count(orders, eq(orders.day, today))
-  return await count.live()
+  const orders = Order.where({ day: today })
+  return await orders.all().live()
 }`,
       lights: [starts, [2, 1.35, 1.6], [2, 2.85, 3.1], [2, 4.35, 4.6]],
     },
@@ -135,7 +136,7 @@ await me.publish({ text: 'Ship it!' })`,
       code: `export async function onChat() {
   const room = await Room.getOrCreate(id)
   Room.allow(room, { publish: true })
-  const me = await room.join({ meta: { name: user.name } })
+  const me = await room.join(member)
   return { room, me }
 }`,
       lights: [starts, [3, 1.3, 1.5], [4, 1.5, 1.7]],
