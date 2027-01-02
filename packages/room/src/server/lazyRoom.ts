@@ -105,11 +105,14 @@ function get<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
   const S extends RoomSchema = {},
->(id: string, options?: RoomGetOptions<S & RoomSchema<P, Pub, Pres>>): Promise<CheckedRoom<M, P, Pub, Pres, S> | null>
-async function get(id: string, options?: RoomGetOptions): Promise<Room | null> {
+>(
+  roomId: string,
+  options?: RoomGetOptions<S & RoomSchema<P, Pub, Pres>>,
+): Promise<CheckedRoom<M, P, Pub, Pres, S> | null>
+async function get(roomId: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail', 'schema'], 'Room.get()')
   const { tail, schema } = options ?? {}
-  return await withStatics((statics) => statics.get(id, tail === true, schema))
+  return await withStatics((statics) => statics.get(roomId, { tail, schema }))
 }
 
 function getOrCreate<
@@ -265,7 +268,13 @@ async function host(
   return await withStatics((statics) => statics.host(room, run))
 }
 
-type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number; schema?: RoomSchema }
+type NormalizedRoomOptions = {
+  meta: RoomMeta
+  emptyTimeout: number
+  departureTimeout: number
+  schema?: RoomSchema
+}
+
 function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomOptions {
   const schema = options?.schema
   assertUsage(options === undefined || isObject(options), 'Room options should be an object')

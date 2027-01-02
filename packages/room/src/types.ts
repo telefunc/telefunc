@@ -43,7 +43,13 @@ export type {
 }
 
 import type { ChannelPublishInfo } from 'telefunc/client'
-import type { InferInput, InferOutput, ShieldArg, StandardSchemaV1, TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import {
+  type InferInput,
+  type InferOutput,
+  type ShieldArg,
+  type StandardSchemaV1,
+  type TELEFUNC_SHIELDS,
+} from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {

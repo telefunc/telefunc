@@ -26,7 +26,7 @@ type ServerOptions = {
 
 type Prepared = { source: string; types?: FileTypes | false; hasCalls: boolean }
 
-/** Vite compiles TypeScript to JavaScript between the two steps, so only this one knows where the calls are. */
+/** Only the pre-hook sees TypeScript call offsets. */
 async function prepareTelefuncFile(code: MagicString, id: string, options: ServerOptions): Promise<Prepared> {
   const { root, isDev, shield, extensions, addDependencies } = options
   let types: Prepared['types']

@@ -96,9 +96,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
-      return roomResult(
-        this.publishFrame({ actor: 'page', checks: this.checks, frame, framed, message: pageFrameMessage(frame) }),
-      )
+      const message = pageFrameMessage(frame)
+      return roomResult(this.publishFrame({ actor: 'page', checks: this.checks, frame, framed, message }))
     })
   }
 
@@ -154,17 +153,18 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** Performed as its participant, and not copied: what it decoded from the wire is its own. */
   private async handleRequest(req: ParticipantStubRequest): Promise<unknown> {
     const { id } = this.participant
+    const { checks } = this
     switch (req.__r) {
       case 'req-publish':
         this.assertActive()
         const { data, retain } = req
-        return await this.room.writes.publishText({ actor: 'page', checks: this.checks, from: id, data, retain })
+        return await this.room.writes.publishText({ actor: 'page', checks, from: id, data, retain })
       case 'req-leave':
-        if (!this.left) await this.room.perform({ actor: 'page', id, req, checks: this.checks })
+        if (!this.left) await this.room.perform({ actor: 'page', id, req, checks })
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform({ actor: 'page', id, req, checks: this.checks })
+        return await this.room.perform({ actor: 'page', id, req, checks })
     }
   }
 

@@ -155,10 +155,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** Null for a join with `unique: 'reject'` whose identity is taken. */
   async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     const meta = await this.checks.meta(options.meta)
-    return this.joinWithMeta(store, { ...options, meta })
+    return this.joinWithCheckedMeta(store, { ...options, meta })
   }
 
-  private async joinWithMeta(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
+  private async joinWithCheckedMeta(
+    store: RoomStore,
+    options: NormalizedJoinOptions,
+  ): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
@@ -174,7 +177,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (joined) return participant
     if (unique === 'reject') return null
     // Another join took the identity at the same moment, and is replaced in turn.
-    return await this.joinWithMeta(store, options)
+    return await this.joinWithCheckedMeta(store, options)
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */

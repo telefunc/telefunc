@@ -23,7 +23,7 @@ import type {
   RemoteParticipant,
   Room,
   RoomInfo,
-  RoomSchema,
+  RoomGetOptions,
   RoomMeta,
   RoomPermissions,
   RoomSendReceipt,
@@ -134,7 +134,7 @@ async function createRoom(id: string, options: NormalizedRoomOptions): Promise<R
   return result.room
 }
 
-async function getRoom(id: string, tail: boolean, schema?: RoomSchema): Promise<Room | null> {
+async function getRoom(id: string, { tail, schema }: RoomGetOptions): Promise<Room | null> {
   const checks = RoomChecks.from(schema)
   const store = getRoomPlane().call()
   const found = await findRoom(store, id)
@@ -143,7 +143,7 @@ async function getRoom(id: string, tail: boolean, schema?: RoomSchema): Promise<
     const room = await openRoom(store, found)
     const handle = ServerRoom.handleOf(room)
     handle.checks = checks
-    if (tail) await handle.startTail(store)
+    if (tail === true) await handle.startTail(store)
     return room
   } catch (error) {
     if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null

@@ -30,12 +30,12 @@ function decorateTelefunction({ telefuncFilePath, appRootDir, types }: TelefuncF
     return telefunction
   }
 
-  decorate.check = (ref: number, telefunctionName: string, result: CheckedByTypes | Promise<CheckedByTypes>) => {
+  decorate.check = (ref: number, name: string, result: CheckedByTypes | Promise<CheckedByTypes>) => {
     function attach(value: CheckedByTypes) {
       const type = getShieldedType({ types, ref })
       const checks = value?.[CHECKED_BY_TYPES]
       if (!type || !checks) return
-      checks.types = ValueShield.forCall({ telefunctionName, telefuncFilePath }, type, checks.types)
+      checks.types = ValueShield.forCall({ telefunctionName: name, telefuncFilePath }, type, checks.types)
     }
     if (isPromise(result)) void markHandled(result.then(attach))
     else attach(result)

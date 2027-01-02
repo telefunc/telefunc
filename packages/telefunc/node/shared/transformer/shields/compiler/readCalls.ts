@@ -2,7 +2,7 @@ export { readCalls }
 export type { Call }
 
 import { SyntaxKind, type CallExpression, type Node } from 'typescript/ast'
-import { isAwaitExpression, isCallExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
+import * as ts from 'typescript/ast/is'
 import type { Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
@@ -11,16 +11,16 @@ import type { TypeReader } from './TypeReader.js'
 
 type Call = { start: number; end: number; name: string; ref: Ref; continuation: string }
 
-async function readCalls(file: string, source: string, program: Program, reader: TypeReader): Promise<Call[]> {
+async function readCalls(file: string, code: string, program: Program, reader: TypeReader): Promise<Call[]> {
   const { checker, compiled } = program
   const module = await compiled.getSourceFile(file)
   let offset = 0
-  if (source.startsWith('\uFEFF')) offset = 1
+  if (code.startsWith('\uFEFF')) offset = 1
   // The file on disk may already have changed since the bundler read it.
-  if (!module || module.text !== source.slice(offset)) return []
+  if (!module || module.text !== code.slice(offset)) return []
   const calls: CallExpression[] = []
   function visit(node: Node): void {
-    if (isCallExpression(node)) calls.push(node)
+    if (ts.isCallExpression(node)) calls.push(node)
     node.forEachChild(visit)
   }
   visit(module)
@@ -32,18 +32,18 @@ async function readCalls(file: string, source: string, program: Program, reader:
     if (ref === undefined) continue
     const call = getAt(calls, i)
     let expression: Node = call
-    if (isAwaitExpression(call.parent)) expression = call.parent
+    if (ts.isAwaitExpression(call.parent)) expression = call.parent
     // Wrapping obj?.open() would end the chain before .join().
     let { end } = expression
     let continuation = ''
-    if (isOptionalChain(call) && isOptionalChain(call.parent)) {
+    if (ts.isOptionalChain(call) && ts.isOptionalChain(call.parent)) {
       const next = getAt(call.parent.getChildren(), 1)
       end = next.getStart()
       if (next.kind === SyntaxKind.DotToken) continuation = '?'
       if (next.kind === SyntaxKind.OpenBracketToken) continuation = '?.'
     }
     let name = call.expression.getText()
-    if (isPropertyAccessExpression(call.expression)) name = call.expression.name.text
+    if (ts.isPropertyAccessExpression(call.expression)) name = call.expression.name.text
     const start = expression.getStart() + offset
     found.push({ start, end: end + offset, name, ref, continuation })
   }

@@ -149,9 +149,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(
-        this.publishBinary({ actor: 'page', checks: this.checks, frame, framed, message: pageFrameMessage(frame) }),
-      )
+      const message = pageFrameMessage(frame)
+      return roomResult(this.publishBinary({ actor: 'page', checks: this.checks, frame, framed, message }))
     })
   }
 
@@ -215,7 +214,8 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
       if (meta === req.meta) return joined
       return { ...joined, meta }
     }
-    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, checks: this.checks })
+    const id = this.requireMember(req.id)
+    return await this.room.perform({ actor: 'page', id, req, checks: this.checks })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so

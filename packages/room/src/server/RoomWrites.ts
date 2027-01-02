@@ -455,7 +455,12 @@ function checkedFrame(input: FramedPublish, message: unknown): Uint8Array {
   if (!input.frame.text) return input.framed
   if (!input.checks.schema.message && message === input.message) return input.framed
   const { from, track, meta, retain, lossy } = input.frame
-  return encodeMessageFrame(from, message, { track: publicTrack(track), meta: meta ?? undefined, retain, lossy })
+  return encodeMessageFrame(from, message, {
+    track: publicTrack(track),
+    meta: meta ?? undefined,
+    retain,
+    lossy,
+  })
 }
 
 /** What `input` publishes and where: its lane, and the key its publishes keep call order by. */

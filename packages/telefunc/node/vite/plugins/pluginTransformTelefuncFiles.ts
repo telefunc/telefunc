@@ -30,12 +30,11 @@ function pluginTransformTelefuncFiles(): Plugin[] {
             if (code.includes('import')) return transformTelefuncFileClientSide(code, id, root)
             return
           }
-          let addDependencies
-          if (this.meta.watchMode) {
-            addDependencies = (files: string[]) => {
-              for (const file of files) this.addWatchFile(file)
-            }
+          const watch = (files: string[]) => {
+            for (const file of files) this.addWatchFile(file)
           }
+          let addDependencies
+          if (this.meta.watchMode) addDependencies = watch
           const { magicString, getMagicStringResult } = getMagicString(code, id)
           const telefunc = await prepareTelefuncFile(magicString, id, { root, isDev, addDependencies })
           return { ...getMagicStringResult(), meta: { telefunc } }
