@@ -23,6 +23,8 @@ function pluginExtensions(): Plugin[] {
           optimizeDeps: {
             // Vite's scanner doesn't see the imports this plugin adds: without this, it re-runs its optimizer when it meets them
             include: extensions.client,
+            // It reads `.telefunc.ts` files for the browser too, and the server sides don't build there
+            exclude: extensions.server,
           },
         }
       },
