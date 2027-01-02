@@ -207,7 +207,7 @@ async function joinRoom(room: RoomOrId, options: NormalizedJoinOptions, types?: 
   const replica =
     RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
   let checks: RoomChecks
-  if (ServerRoom.isServerRoom(room)) checks = ServerRoom.handleOf(room).checks.forJoin(types)
+  if (ServerRoom.isServerRoom(room)) checks = ServerRoom.handleOf(room).checks.withFallback(types)
   else checks = new RoomChecks(undefined, types)
   const handle = ServerRoom.handleOf(replica.handle({ checks }))
   return await handle.admitParticipant(store, options)

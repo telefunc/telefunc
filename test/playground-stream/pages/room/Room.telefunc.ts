@@ -303,7 +303,8 @@ async function onCreateTypedRoom(roomId: string) {
   allowAll(room)
   const user = { name: 'Guest', id: 'u1' }
   const roomMetaRefused = await Room.updateMeta(room, { topic: undefined }).then(() => false, isShieldValidationError)
-  return { room, guest: await room.join({ meta: user }), roomMetaRefused }
+  const guest: LocalParticipant<Member> = await room.join({ meta: user })
+  return { room, guest, roomMetaRefused }
 }
 
 /** A ban ends the call. Other refusals leave the room open. */

@@ -10,7 +10,7 @@ import {
   type ServerBroadcastEnd,
   Tick,
 } from 'telefunc/__internal'
-import { RoomChecks } from './RoomChecks.js'
+import type { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
@@ -79,7 +79,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   constructor({ room, participant, end, shield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
-    this.checks = new RoomChecks(participant.checks.schema, shield)
+    this.checks = participant.checks.withFallback(shield)
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))

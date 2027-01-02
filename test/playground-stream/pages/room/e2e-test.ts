@@ -707,6 +707,7 @@ function testRoom(lane: LaneView) {
     roomMetaRefused: boolean
     okAck: boolean
     joinBadError: string | null
+    guestBadError: string | null
     metaBadError: string | null
     badError: string | null
     trackBadError: string | null
@@ -718,6 +719,7 @@ function testRoom(lane: LaneView) {
     expect(r.okAck).toBe(true)
     expect(r.roomMetaRefused).toBe(true)
     expect(r.joinBadError).toBe('ShieldValidationError')
+    expect(r.guestBadError).toBe('ShieldValidationError')
     expect(r.metaBadError).toBe('ShieldValidationError')
     // The generated shield rejects malformed ingress through the publish promise.
     expect(r.badError).toBe('ShieldValidationError')

@@ -18,9 +18,12 @@ class RoomChecks {
     private readonly metaTypes: ValueShield | null = types ?? null,
   ) {}
 
-  forJoin(types?: ValueShield): RoomChecks {
-    if (this.types || !types) return this
-    return new RoomChecks(this.schema, types)
+  withFallback(types?: ValueShield): RoomChecks {
+    if (!types) return this
+    const combined = this.types?.withFallback(types) ?? types
+    let metaTypes = combined
+    if (this.metaTypes !== this.types) metaTypes = this.metaTypes?.withFallback(types) ?? types
+    return new RoomChecks(this.schema, combined, metaTypes)
   }
 
   forHost(types?: ValueShield): RoomChecks {

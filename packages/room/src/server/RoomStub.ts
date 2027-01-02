@@ -14,7 +14,7 @@ import {
   type OrderingInfo,
   type ChannelPublishAck,
 } from 'telefunc/__internal'
-import { RoomChecks } from './RoomChecks.js'
+import type { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
@@ -124,7 +124,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   constructor({ room, roster, end, shield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
-    this.checks = new RoomChecks(room.checks.schema, shield)
+    this.checks = room.checks.withFallback(shield)
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)

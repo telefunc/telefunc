@@ -777,6 +777,7 @@ function Room() {
         await guest.updateMeta(change)
         // @ts-expect-error The meta has no `name`.
         const joinBadError = await refusalName(room.join())
+        const guestBadError = await refusalName(guest.publish({ kind: 'chat' }))
         const me = await room.join({ meta: { name: 'A' } })
         const metaBadError = await refusalName(me.updateMeta({ name: undefined }))
         const received: string[] = []
@@ -815,6 +816,7 @@ function Room() {
               guest: guest.meta,
               roomMetaRefused,
               joinBadError,
+              guestBadError,
               metaBadError,
               okAck,
               badError,

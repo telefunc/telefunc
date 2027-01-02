@@ -17,7 +17,7 @@ type CheckedByTypes = { readonly [CHECKED_BY_TYPES]?: ValueShield }
 /** Checks what a page or the server sends to a value, by the names declared at `[TELEFUNC_SHIELDS]`. */
 class ValueShield {
   private readonly types: ShieldedType[] = []
-  private returned?: ValueShield
+  private fallback?: ValueShield
 
   constructor(
     readonly telefuncId: TelefuncId,
@@ -32,11 +32,20 @@ class ValueShield {
   /** The return type fills in only what the constructor left open. */
   attachTo(channel: { _shield?: ValueShield }): void {
     if (!channel._shield) channel._shield = this
-    else if (channel._shield !== this) channel._shield.returned = this
+    else if (channel._shield !== this) channel._shield.fallback = this
+  }
+
+  /** A join or return fills in missing types for that participant or page alone. */
+  withFallback(types: ValueShield): ValueShield {
+    const combined = new ValueShield(this.telefuncId, this.isUnchecked)
+    combined.types.push(...this.types)
+    combined.fallback = this.fallback?.withFallback(types) ?? types
+    return combined
   }
 
   /** Whether a type says what `name` is. */
   has(name: string): boolean {
+    if (this.fallback?.has(name)) return true
     return this.types.some((type) => type.getShield(name) !== undefined)
   }
 
@@ -51,7 +60,7 @@ class ValueShield {
   read<T>(name: string, value: T): { value: T } | null {
     const type = this.getType(name)
     if (!type || type === scalars.any) {
-      if (this.returned) return this.returned.read(name, value)
+      if (this.fallback) return this.fallback.read(name, value)
       return { value }
     }
     const result = readValue(type, value)

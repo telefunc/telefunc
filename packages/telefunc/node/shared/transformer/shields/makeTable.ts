@@ -17,8 +17,11 @@ function makeTable({ types, telefunctions, calls }: TelefuncFileTypes): ShieldTa
   const maker = new TableMaker(types)
   const added = new Map<string, Ref>()
   for (const [name, ref] of telefunctions) added.set(name, maker.add(ref))
-  const checked = calls.filter((call) => maker.canCheck(call))
-  for (const call of checked) call.ref = maker.add(call.ref)
+  const checked: Call[] = []
+  for (const call of calls) {
+    const ref = maker.addCall(call)
+    if (ref !== undefined) checked.push({ ...call, ref })
+  }
   return { entries: maker.finish(), telefunctions: added, calls: checked }
 }
 
@@ -31,17 +34,24 @@ class TableMaker {
     this.needed = this.findNeeded()
   }
 
-  /** A generic opening has no check of its own. */
-  canCheck({ method, ref }: Call): boolean {
-    if (typeof ref !== 'number') return false
+  addCall({ method, ref }: Call): Ref | undefined {
+    if (typeof ref !== 'number') return
     const entry = this.types[ref]?.definition
-    if (typeof entry !== 'object' || entry.kind !== 'shielded') return false
+    if (typeof entry !== 'object' || entry.kind !== 'shielded') return
     if (method === 'created') {
-      if (entry.value !== 'channel' && entry.value !== 'broadcast') return false
-      if (Object.values(entry.shields).every((part) => part === 'any')) return false
-    } else if (entry.value !== 'instance') return false
-    const pending = new Set(Object.values(entry.shields))
-    if (pending.size === 0) return false
+      if (entry.value !== 'channel' && entry.value !== 'broadcast') return
+    } else if (entry.value !== 'instance') return
+
+    // A join or return can supply the types that the opening left generic.
+    const parts = Object.entries(entry.shields)
+    const known = parts.filter(([, part]) => this.isConcrete(part))
+    if (known.every(([, part]) => part === 'any')) return
+    if (known.length === parts.length) return this.add(ref)
+    return this.entries.push({ ...entry, shields: Object.fromEntries(known) }) - 1
+  }
+
+  private isConcrete(ref: Ref): boolean {
+    const pending = new Set([ref])
     for (const child of pending) {
       if (typeof child === 'number' && this.types[child]?.parameter) return false
       const index = this.followAliases(child)

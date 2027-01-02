@@ -69,7 +69,9 @@ export async function onGeneric<T extends object>() { return Doc.open<T & Data>(
 export async function onCall(doc: Doc) {}`,
   )
   const { onCall, onOpen, onGeneric } = await load('marker.telefunc.ts')
-  expect(await onGeneric()).toBeUndefined()
+  const generic = await onGeneric()
+  expect(generic?.has('data')).toBe(false)
+  expect(generic?.has('ack')).toBe(true)
   await expect(onOpen()).rejects.toThrow(ShieldValidationError)
   const doc = {}
   const valueShield = new ValueShield(telefuncId)
