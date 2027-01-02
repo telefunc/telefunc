@@ -20,6 +20,9 @@ type Owner = {
   metaOf: (me: string) => ParticipantMeta | undefined
 }
 
+/** What is checked together goes to everyone as one message, which has to fit any backend. */
+const CHECKED_TOGETHER_MAX_BYTES = 1024 * 1024
+
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
 class ConnectedPage {
   /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
@@ -27,6 +30,9 @@ class ConnectedPage {
   /** The messages that wait for the next run of the `read` rule. */
   private unsent: Uint8Array[] = []
   private sending: Promise<void> = Promise.resolve()
+  /** The messages that wait for the next run of the `edit` rule. */
+  private undecided: Uint8Array[] = []
+  private undecidedBytes = 0
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
@@ -54,7 +60,22 @@ class ConnectedPage {
     const { edit } = this.permissions
     if (!edit) return
     if (edit === true) return this.edits.apply(message, this)
-    const applied = this.decided.then(() => this.decide(message, edit))
+    if (isTakenBack(message)) {
+      this.undecided = []
+      this.decided = this.decided.then(() => {
+        this.isTakingBack = false
+      })
+      return this.decided
+    }
+    this.undecidedBytes += message.byteLength
+    if (this.undecided.length > 0 && this.undecidedBytes <= CHECKED_TOGETHER_MAX_BYTES) {
+      this.undecided.push(message)
+      return this.decided
+    }
+    const messages = [message]
+    this.undecided = messages
+    this.undecidedBytes = message.byteLength
+    const applied = this.decided.then(() => this.decide(messages, edit))
     this.decided = applied.catch(() => {})
     return applied
   }
@@ -76,13 +97,11 @@ class ConnectedPage {
     return true
   }
 
-  private async decide(message: Uint8Array, edit: EditRule): Promise<void> {
-    if (isTakenBack(message)) {
-      this.isTakingBack = false
-      return
-    }
+  private async decide(messages: Uint8Array[], edit: EditRule): Promise<void> {
+    // A newer list is open after a take-back, or once this one was full
+    if (this.undecided === messages) this.undecided = []
     if (this.isTakingBack) return
-    const answer = await this.edits.applyIfAllowed(message, this, edit)
+    const answer = await this.edits.applyIfAllowed(messages, this, edit)
     if (answer === true) return
     this.isTakingBack = true
     // First, as an Abort ends the connection that takes the undo to the page

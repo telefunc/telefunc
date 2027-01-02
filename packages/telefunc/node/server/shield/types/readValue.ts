@@ -56,7 +56,7 @@ function copyObject(value: Record<string, unknown>, objects: readonly ObjectType
 
 function copyList(value: unknown[], lists: readonly ListType[], check: Check): unknown[] {
   return value.map((element, i) => {
-    const types = lists.flatMap((list) => list.getType(i, list.getLength(value)) ?? [])
+    const types = lists.flatMap((list) => list.getType(i, value) ?? [])
     return copyDeclared(element, types, check)
   })
 }

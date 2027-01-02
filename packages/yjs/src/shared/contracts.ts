@@ -9,7 +9,7 @@ const DOC_PREFIX = '!TelefuncYDoc:'
 /** The abort value where a page and its server can't be kept in step. The page may still open the doc again. */
 const SERVER_FELL_BEHIND = '[@telefunc/yjs] The server could not keep the doc in step with the page'
 
-/** What becomes of the page's edits: the server applies them, asks the `edit` rule about each, or takes none. */
+/** What becomes of the page's edits: the server applies them, asks the `edit` rule first, or takes none. */
 type Edits = 'applied' | 'asked' | 'refused'
 
 type DocContract = TypeContract<

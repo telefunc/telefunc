@@ -55,15 +55,23 @@ async function close(value: object): Promise<void> {
   await closeAll(closables)
 }
 
-async function closeCall(call: Promise<unknown>): Promise<void> {
-  // Awaiting the call reports its error.
-  const value = await call.catch(() => {})
-  await closeAll(closablesIn(value))
+/** `closeSent` closes what the page sent with the call, such as a callback. */
+async function closeCall(call: Promise<unknown>, closeSent: CloseHandler[]): Promise<void> {
+  let value: unknown
+  try {
+    value = await call
+  } catch {
+    // Awaiting the call reports its error, which also ended what the page sent.
+    return
+  }
+  await closeAll(closablesIn(value), closeSent)
 }
 
-async function closeAll(closables: Closable[]): Promise<void> {
+async function closeAll(closables: Closable[], closeSent: CloseHandler[] = []): Promise<void> {
   const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
-  await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
+  // An object that the call returned carries `closeSent` already.
+  const added = closeSent.filter((closeHandler) => !handlers.includes(closeHandler))
+  await Promise.all([...handlers, ...added].map(async (closeHandler) => closeHandler()))
 }
 
 /** Whether `value` is data alone, such as a result with no stream in it. */

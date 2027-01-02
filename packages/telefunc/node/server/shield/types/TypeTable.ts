@@ -1,5 +1,5 @@
 export { TypeTable }
-export type { Entry, Ref }
+export type { Argument, Entry, Ref }
 
 import { assert } from '../../../../utils/assert.js'
 import { CollectionType } from './CollectionType.js'
@@ -13,13 +13,16 @@ import { UnionType } from './UnionType.js'
 /** A type by its place in the table, or by its name: `string`, `date`, or that of a package's type */
 type Ref = number | string
 
+/** For `(key: K, value: User[K])`, the type of the second argument depends on the first. */
+type Argument = Ref | { key: number; fields: Record<string, Ref> }
+
 /** What the build writes for a type, as JSON. Types can contain themselves, so they refer to each other. */
 type Entry =
   | { kind: 'const'; value: string | number | boolean }
   | { kind: 'bigint'; digits: string }
   | { kind: 'template'; texts: string[]; placeholders: string[] }
   | { kind: 'object'; fields: Record<string, Ref>; indexes?: { key: Ref; value: Ref }[] }
-  | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
+  | { kind: 'list'; first: Argument[]; rest?: Ref; last?: Ref[] }
   | { kind: 'map' | 'set'; item: Ref }
   | { kind: 'union'; members: Ref[] }
   | { kind: 'shielded'; value: Ref; shields: Record<string, Ref> }
@@ -62,14 +65,13 @@ class TypeTable {
         return new TemplateType(entry.texts, entry.placeholders)
       case 'object':
         return new ObjectType(() => {
-          const fields = new Map<string, Type>()
-          for (const [key, ref] of Object.entries(entry.fields)) fields.set(key, this.get(ref))
+          const fields = this.getFields(entry.fields)
           const indexes = entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) }))
           return { fields, indexes }
         })
       case 'list':
         return new ListType(() => ({
-          first: this.getAll(entry.first),
+          first: entry.first.map((argument) => this.getArgument(argument)),
           rest: this.getOptional(entry.rest),
           last: this.getAll(entry.last ?? []),
         }))
@@ -84,6 +86,21 @@ class TypeTable {
       case 'unreadable':
         return new UnreadableType(entry.reason)
     }
+  }
+
+  private getArgument(argument: Argument) {
+    if (typeof argument !== 'object') return this.get(argument)
+    const fields = this.getFields(argument.fields)
+    return (args: unknown[]) => {
+      const key = args[argument.key]
+      if (typeof key === 'string' || typeof key === 'number') return fields.get(String(key))
+    }
+  }
+
+  private getFields(refs: Record<string, Ref>): Map<string, Type> {
+    const fields = new Map<string, Type>()
+    for (const [key, ref] of Object.entries(refs)) fields.set(key, this.get(ref))
+    return fields
   }
 
   private getOptional(ref: Ref | undefined): Type | undefined {

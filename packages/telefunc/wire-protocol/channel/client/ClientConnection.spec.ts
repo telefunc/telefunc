@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { CHANNEL_RECONNECT_INITIAL_DELAY_MS, CHANNEL_TRANSPORT, RECONCILE_TIMEOUT_MS } from '../../constants.js'
+import {
+  CHANNEL_RECONNECT_INITIAL_DELAY_MS,
+  CHANNEL_TRANSPORT,
+  RECONCILE_TIMEOUT_MS,
+  WIRE_MAX_RAW_FRAME_BYTES,
+} from '../../constants.js'
 import { encodeSseRequest } from '../../wire/envelope.js'
+import { encodeSseEvent } from '../../wire/SseEvents.js'
 import { decode, encode } from '../../wire/frame.js'
 import { TAG } from '../../wire/tags.js'
 import { assert } from '../../../utils/assert.js'
@@ -47,6 +53,54 @@ describe('SSE reconcile watchdog', () => {
     // A silent downstream never completes RECONCILE. The first-reply deadline must reopen it.
     await vi.advanceTimersByTimeAsync(RECONCILE_TIMEOUT_MS + CHANNEL_RECONNECT_INITIAL_DELAY_MS + 500)
     expect(getSseDownstreamOpens()).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('a server that no longer has the channel', () => {
+  test('the channel ends with an error that says why the server may not have it', async () => {
+    const sessionId = crypto.randomUUID()
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    // The first wire attaches the channel, and the next one reaches a server that restarted.
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      if (new Headers(init?.headers).get('Accept') !== 'text/event-stream') return new Response('')
+      const open = streams.length === 0 ? [{ ix: 0, lastSeq: 0 }] : []
+      const reconciled = encode.reconciled({
+        sessionId,
+        open,
+        reconnectTimeout: 60_000,
+        idleTimeout: 0,
+        pingInterval: 100_000,
+        maxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
+        creditWindow: 1_000_000,
+        sseFlushThrottle: 300,
+        ssePostIdleFlushDelay: 50,
+        transports: [CHANNEL_TRANSPORT.SSE],
+      })
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streams.push(controller)
+          controller.enqueue(encodeSseEvent(reconciled))
+        },
+      })
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const onConnectionLost = vi.fn<(err: Error) => void>()
+    const onOpen = vi.fn()
+    const channel = { ...fakeMuxChannel({ _onConnectionLost: onConnectionLost }), _onTransportOpen: onOpen }
+    ClientConnection.getOrCreate(channel, {
+      transports: [CHANNEL_TRANSPORT.SSE],
+      fetchImpl,
+      session: new Session({ url: 'http://test.local/_telefunc', perCall: false }),
+      connectionKey: crypto.randomUUID(),
+    })
+    await vi.waitFor(() => expect(onOpen).toHaveBeenCalledOnce())
+    expect(onConnectionLost).not.toHaveBeenCalled()
+
+    streams[0]?.close()
+    await vi.waitFor(() => expect(onConnectionLost).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    const err = onConnectionLost.mock.lastCall?.[0]
+    expect(err).toMatchObject({ name: 'NetworkError', isChannel: true })
+    expect(err?.message).toMatch(/the server restarted.*config\.channel\.reconnectTimeout.*sticky sessions/)
   })
 })
 
