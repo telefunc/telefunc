@@ -152,9 +152,17 @@ await db
   .innerJoin(users, eq(users.id, todos.userId))
   .live()
 
+// One to-do with its tags
+await db.query.todos
+  .findFirst({ where: eq(todos.id, id), with: { tags: true } })
+  .live()
+
 // Your own SQL
 const length = sql<number>`max(length(${todos.text}))`
 await db.select({ length }).from(todos).live()
+
+// A whole statement, on Postgres. On D1, use db.all()
+await db.execute(sql`select * from todos`).live()
 ```
 :::
 

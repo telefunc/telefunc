@@ -129,7 +129,7 @@ Set `config.shield = false` to disable both. In your server file this turns off 
 
 **Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
 
-Your server logs calls from the page with <Link href="/validation">invalid arguments</Link> but omits their values in production.
+Your server logs calls from the page with <Link href="/validation">invalid arguments</Link> but omits their values in production. The log includes your schemas' messages and the names of the fields.
 
 To turn it off in production:
 

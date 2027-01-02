@@ -69,6 +69,26 @@ showBoard(board)
 
 Your server <Link href="/validation">checks</Link> what the page sends against its type.
 
+### Wait for each answer{#ack}
+
+Add `ack: true` to the channel, and each `send()` waits for the answer:
+
+```ts ts-only
+// Chess.telefunc.ts
+// Environment: server
+
+// Inside onPlay()
+const channel = new Channel<FromPage, FromServer>({ ack: true }) // [!code highlight]
+```
+
+```ts
+// Chess.ts
+// Environment: client
+
+const { board } = await channel.send({ from: 'e2', to: 'e4' })
+await channel.send({ from: 'g1', to: 'f3' }, { ack: false }) // Doesn't wait
+```
+
 ## Send only the newest{#skip-to-the-newest}
 
 With `lossy: true`, a receiver that falls behind skips to the newest message, here for the remote control of a camera:
@@ -94,6 +114,15 @@ Await each send, so that a slow receiver sets the pace:
 for (const part of parts) await channel.sendBinary(part)
 ```
 
+With `ack: true`, you also get what `listenBinary()` returned on the other side:
+
+```ts
+// Recording.ts
+// Environment: client
+
+const answer = await channel.sendBinary(lastPart, { ack: true })
+```
+
 ## Show the connection{#reconnection}
 
 A channel reconnects by itself and then <Link href="/delivery">catches up</Link>. Tell the user while it's away:
@@ -106,6 +135,20 @@ channel.onChange(() => {
   if (channel.isClosed) showStatus('The call has ended')
   else if (!channel.isConnected) showStatus('Reconnecting…')
   else showStatus('Connected')
+})
+```
+
+When it ends, `onClose()` tells you why. Your server can give a reason with `channel.abort('Busy')`:
+
+```ts
+// Call.ts
+// Environment: client
+
+import { Abort, NetworkError } from 'telefunc/client'
+
+channel.onClose((err) => {
+  if (err instanceof Abort) showStatus(err.abortValue) // Busy
+  if (err instanceof NetworkError) showCallAgain()
 })
 ```
 

@@ -518,6 +518,18 @@ const room = await Room.getOrCreate(roomId, {
 })
 ```
 
+To change the default for all rooms, set it when your server starts:
+
+```ts
+// server.ts
+// Environment: server
+
+import { roomConfig } from '@telefunc/room'
+
+roomConfig.departureTimeout = 60_000 // After the last page left
+roomConfig.emptyTimeout = 60_000 // If nobody joins
+```
+
 ## Several servers{#run-on-multiple-servers}
 
 Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.

@@ -11,6 +11,8 @@ With <Link href="/stream/scale">several servers</Link>, set how long each can di
 import { config } from 'telefunc'
 
 config.broadcast.reconnectTimeout = 120_000 // Keep up to two minutes of messages
+config.broadcast.maxMemory = '128m' // For all keys
+config.broadcast.maxKeyMemory = '8m' // For each one
 ```
 
 <div className="settings">

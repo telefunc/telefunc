@@ -6,10 +6,11 @@
 import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
+import * as schema from './schema'
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 
-export const db = liveDrizzle(drizzle({ client: pool })) // [!code highlight]
+export const db = liveDrizzle(drizzle({ client: pool, schema })) // [!code highlight]
 ```
 :::
 
@@ -21,10 +22,11 @@ export const db = liveDrizzle(drizzle({ client: pool })) // [!code highlight]
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+import * as schema from './schema'
 
 const database = new Database('app.db')
 
-export const db = liveDrizzle(drizzle({ client: database })) // [!code highlight]
+export const db = liveDrizzle(drizzle({ client: database, schema })) // [!code highlight]
 ```
 :::
 
@@ -36,7 +38,8 @@ export const db = liveDrizzle(drizzle({ client: database })) // [!code highlight
 import { env } from 'cloudflare:workers'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { drizzle } from 'drizzle-orm/d1'
+import * as schema from './schema'
 
-export const db = liveDrizzle(drizzle(env.DB)) // [!code highlight]
+export const db = liveDrizzle(drizzle(env.DB, { schema })) // [!code highlight]
 ```
 :::

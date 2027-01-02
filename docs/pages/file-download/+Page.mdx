@@ -8,8 +8,12 @@ Return a [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) or [`Bl
 // Invoice.telefunc.ts
 // Environment: server
 
-export async function onCreateInvoice() {
-  return new File(['Coffee, $5'], 'invoice.txt', { type: 'text/plain' })
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onGetInvoice() {
+  const user = getSignedInUser()
+  const pdf = await renderInvoice(user.id) // The bytes of a PDF
+  return new File([pdf], 'invoice.pdf', { type: 'application/pdf' })
 }
 ```
 
@@ -17,28 +21,31 @@ export async function onCreateInvoice() {
 // Invoice.ts
 // Environment: client
 
-import { onCreateInvoice } from './Invoice.telefunc'
+import { onGetInvoice } from './Invoice.telefunc'
 
-const invoice = await onCreateInvoice()
-showInvoice(invoice.name, await invoice.text()) // invoice.txt, Coffee, $5
+const invoice = await onGetInvoice()
+iframe.src = URL.createObjectURL(invoice) // Shows invoice.pdf
 ```
+
+The page gets a standard `File`, for an `<img>`, a `FormData` or anything else that takes one.
 
 ## Return a large file{#passthrough}
 
-Pass a stream to <Link href="/download">`download()`</Link>, for example a video from S3. Your server never holds the whole file:
+Pass a stream to <Link href="/download">`download()`</Link>. Your server never holds the whole file:
 
 ```ts ts-only
 // Video.telefunc.ts
 // Environment: server
 
+import { openAsBlob } from 'node:fs'
 import { download } from 'telefunc'
 
 export async function onDownloadVideo() {
-  const video = await storage.get('launch.mp4')
-  return download(video.stream(), {
+  const file = await openAsBlob('./videos/launch.mp4')
+  return download(file.stream(), {
     name: 'launch.mp4',
     type: 'video/mp4',
-    size: video.size,
+    size: file.size,
   })
 }
 ```
@@ -55,6 +62,41 @@ await video.saveToDisk({ mode: 'opfs' }) // Save launch.mp4
 
 You get the name, the type and the size at once, and the bytes stream in the background. `'opfs'` writes them to disk as they arrive. See <Link href="/download#save">all ways to save it</Link>.
 
+The same from S3, with the AWS SDK:
+
+```ts ts-only
+// Video.telefunc.ts
+// Environment: server
+
+import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { download } from 'telefunc'
+
+const s3 = new S3Client({})
+const launch = new GetObjectCommand({ Bucket: 'my-videos', Key: 'launch.mp4' })
+
+export async function onDownloadVideo() {
+  const { Body, ContentLength } = await s3.send(launch)
+  if (!Body) throw new Error('The video is missing')
+  return download(Body.transformToWebStream(), {
+    name: 'launch.mp4',
+    type: 'video/mp4',
+    size: ContentLength,
+  })
+}
+```
+
+## Show a download on the page{#show-it}
+
+For a short video, `saveToMemory()` gives you a `File` to play:
+
+```ts ts-only
+// Video.ts
+// Environment: client
+
+const video = await onDownloadVideo()
+player.src = URL.createObjectURL(await video.saveToMemory())
+```
+
 ## Show the progress, and cancel
 
 ```ts ts-only
@@ -69,7 +111,21 @@ await video.saveToDisk({ mode: 'opfs' })
 
 ## Download several files
 
-Each one has its own progress, and can be cancelled on its own. `saveToOpfs()` gives your page a file to play, and the user's downloads stay as they are:
+Return files next to other values:
+
+```ts ts-only
+// Album.telefunc.ts
+// Environment: server
+
+import { download } from 'telefunc'
+
+export async function onDownloadAlbum() {
+  const { title, cover, songs } = await getAlbum() // Files, in `cover` and `songs`
+  return { title, cover, songs: songs.map((song) => download(song)) }
+}
+```
+
+Each download has its own progress, and can be cancelled on its own. `saveToOpfs()` gives your page a file to play, and the user's downloads stay as they are:
 
 ```ts ts-only
 // Album.ts
@@ -77,8 +133,8 @@ Each one has its own progress, and can be cancelled on its own. `saveToOpfs()` g
 
 import { onDownloadAlbum } from './Album.telefunc'
 
-const { cover, songs } = await onDownloadAlbum()
-showCover(cover) // A File
+const { title, cover, songs } = await onDownloadAlbum()
+showCover(title, URL.createObjectURL(cover))
 const tracks = await Promise.all(songs.map((song) => song.saveToOpfs()))
 playAlbum(tracks)
 ```

@@ -10,8 +10,11 @@ Set time and memory limits for <Link href="/channel">channels</Link>, <Link href
 
 import { config } from 'telefunc'
 
-// Give the browser two minutes to reconnect
-config.channel.reconnectTimeout = 120_000
+config.channel.reconnectTimeout = 120_000 // Two minutes to reconnect
+config.channel.connectTtl = 30_000
+config.channel.pingInterval = 10_000
+config.channel.maxMemory = '1g' // For all channels
+config.channel.maxChannelMemory = '128m' // For each one
 ```
 
 <div className="settings">

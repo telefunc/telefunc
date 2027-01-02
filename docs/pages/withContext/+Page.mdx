@@ -14,7 +14,11 @@ import { onAsk } from './AiChat.telefunc'
 const controller = new AbortController()
 stopButton.onclick = () => controller.abort()
 
-const ask = withContext(onAsk, { signal: controller.signal })
+const ask = withContext(onAsk, {
+  signal: controller.signal,
+  headers: { 'x-trace': crypto.randomUUID() },
+  telefuncUrl: 'https://ai.example.com/_telefunc',
+})
 for await (const words of ask('Tell me a joke')) appendText(words)
 ```
 

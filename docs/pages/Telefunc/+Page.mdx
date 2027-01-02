@@ -40,9 +40,50 @@ See <Link href="/start/object#own-server">a complete server</Link>.
 | Deno | `telefunc/deno` | `{ request, info }` | Nothing to do |
 | Cloudflare Workers | `telefunc/cloudflare` | `{ request }` | Export `telefunc.TelefuncDurableObject` |
 
+### Bun
+
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/bun'
+import { getUser } from './auth'
+
+const telefunc = new Telefunc()
+
+Bun.serve({
+  websocket: telefunc.websocket,
+  async fetch(request, server) {
+    const context = async () => ({ user: await getUser(request.headers) })
+    const response = await telefunc.serve({ request, server, context })
+    return response ?? new Response('Not found', { status: 404 })
+  },
+})
+```
+
+### Deno
+
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/deno'
+import { getUser } from './auth'
+
+const telefunc = new Telefunc()
+
+Deno.serve(async (request, info) => {
+  const context = async () => ({ user: await getUser(request.headers) })
+  const response = await telefunc.serve({ request, info, context })
+  return response ?? new Response('Not found', { status: 404 })
+})
+```
+
+> Set `"unstable": ["no-legacy-abort"]` in `deno.json` so [`request.signal` only aborts on a disconnect](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
+
 If you run a `node:http` server such as Express on Bun or Deno, use `telefunc/node`.
 
-> With `Deno.serve()`, set `"unstable": ["no-legacy-abort"]` in `deno.json` so [`request.signal` only aborts on a disconnect](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
+### Context
 
 On Node.js, Bun and Deno, `telefunc.serve()` accepts a `context` object for <Link href="/getContext">`getContext()`</Link> or a function that returns one. The function runs only for telefunction calls. A <Link href="/stream/cloudflare#context">Cloudflare Durable Object</Link> takes the function in `new Telefunc({ context })`.
 

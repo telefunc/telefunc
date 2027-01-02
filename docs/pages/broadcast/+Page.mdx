@@ -27,9 +27,12 @@ import { close } from 'telefunc/client'
 import { onListen } from './Notices.telefunc'
 
 const notices = await onListen()
-notices.subscribe((text) => showToast(text))
+const unsubscribe = notices.subscribe((text) => showToast(text))
+muteButton.onclick = () => unsubscribe()
 onUnmount(() => close(notices))
 ```
+
+`await unsubscribe.opened` waits until you're listening. Your function also gets the order of the messages, as in `(text, { seq })`.
 
 Then send from anywhere on your server, such as a background job:
 

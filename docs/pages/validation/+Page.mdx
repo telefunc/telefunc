@@ -114,3 +114,41 @@ export const onNewTodo = shield(z.string(), async (text) => {
   await db.todos.insert({ text, userId: user.id })
 })
 ```
+
+To check a file next to other fields, use `shield.type.file`:
+
+```ts
+// Photos.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+const Photo = {
+  title: z.string().trim().min(1, 'Enter a title.'),
+  image: shield.type.file,
+}
+
+export const onNewPhoto = shield(Photo, async ({ title, image }) => {
+  await savePhoto(title, image.stream())
+})
+```
+
+The page gets the messages of your schema, with the field that each one is for:
+
+```ts
+// Photos.ts
+// Environment: client
+
+import { ShieldValidationError } from 'telefunc/client'
+import { onNewPhoto } from './Photos.telefunc'
+
+const image = fileInput.files[0]
+try {
+  await onNewPhoto({ title: '', image })
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  for (const { path, message } of err.issues) showError(path.join('.'), message)
+  // title: Enter a title.
+}
+```

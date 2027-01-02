@@ -201,6 +201,37 @@ If it returns `false`, the page undoes the change:
 doc.onError(() => toast('Your last changes were undone'))
 ```
 
+### Change rights while it's open{#change-rights}
+
+Let the rules look at the room's `meta`. Here, the owner can lock the document, or make it private while others have it open:
+
+```ts ts-only
+// Editor.telefunc.ts
+// Environment: server
+
+// Inside onOpenDoc()
+const isOwner = await ownsDoc(user, docId)
+Doc.allow(doc, {
+  read: () => isOwner || !room.meta.isPrivate,
+  edit: () => isOwner || !room.meta.isLocked,
+})
+```
+
+```ts ts-only
+// Rights.telefunc.ts
+// Environment: server
+
+type Rights = { isLocked?: boolean; isPrivate?: boolean }
+
+export async function onChangeRights(docId: string, rights: Rights) {
+  const user = getSignedInUser()
+  if (!(await ownsDoc(user, docId))) throw Abort()
+  await Room.updateMeta(`doc:${docId}`, rights)
+}
+```
+
+Once `read` returns `false`, the page gets no more changes, and its document closes.
+
 ## Close a document
 
 Close a card for everyone before you delete its row:
@@ -234,7 +265,16 @@ await doc.leave() // Saved
 
 ## Offline edits{#reconnect}
 
-People keep writing while the document <Link href="/delivery#reconnection">reconnects</Link>. When it has closed, call `onOpenDoc()` again on the same page, and what they wrote is sent:
+People keep writing while the document <Link href="/delivery#reconnection">reconnects</Link>. Show that they're offline:
+
+```ts
+// Editor.ts
+// Environment: client
+
+doc.onChange(() => showOffline(!doc.isConnected && !doc.isClosed))
+```
+
+When it has closed, call `onOpenDoc()` again on the same page, and what they wrote is sent:
 
 ```ts
 // Editor.ts

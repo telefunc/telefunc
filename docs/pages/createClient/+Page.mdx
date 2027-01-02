@@ -89,11 +89,22 @@ export const billing = createClient<Telefunctions>({
 const invoice = await billing.onCreateInvoice(orderId)
 ```
 
-On Cloudflare, pass the `fetch` of your [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/):
+On Cloudflare, add a [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/) for the other Worker, and pass its `fetch`:
+
+```json
+// wrangler.jsonc
+{
+  "services": [{ "binding": "AUTH", "service": "auth-worker" }]
+}
+```
 
 ```ts ts-only
 // worker.ts
 // Environment: server
+
+import { env } from 'cloudflare:workers'
+import { createClient } from 'telefunc/client'
+import type { AuthFunctions } from '../auth/functions'
 
 const auth = createClient<AuthFunctions>({
   url: 'https://auth.internal/_telefunc', // A service binding needs a full URL
@@ -104,7 +115,7 @@ const user = await auth.onVerifyToken(token)
 
 ## Several clients{#several-servers}
 
-Create one for each server. One server can also answer both, with a <Link href="/Telefunc">`Telefunc` instance</Link> for each path:
+Create one for each server. One server can also answer both, with a <Link href="/Telefunc">`Telefunc` instance</Link> for each path, here with Hono:
 
 ```ts ts-only
 // src/api.ts
@@ -112,4 +123,27 @@ Create one for each server. One server can also answer both, with a <Link href="
 
 export const shop = createClient<ShopFunctions>({ url: '/shop' })
 export const billing = createClient<BillingFunctions>({ url: '/billing' })
+```
+
+```ts ts-only
+// server/index.ts
+// Environment: server
+
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/node'
+import { billingFunctions } from './billing'
+import { shopFunctions } from './shop'
+
+const app = new Hono()
+const shop = new Telefunc({ telefunctions: shopFunctions })
+const billing = new Telefunc({ telefunctions: billingFunctions })
+
+app.all('/shop', async (c) => {
+  const response = await shop.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+app.all('/billing', async (c) => {
+  const response = await billing.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
 ```

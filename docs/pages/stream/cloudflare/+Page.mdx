@@ -155,7 +155,10 @@ Use the Durable Object's `context` function to tell your telefunctions <Link hre
 import { getUser } from './auth'
 
 const telefunc = new Telefunc({
-  context: async (request) => ({ user: await getUser(request.headers) }),
+  context: async (request, env) => ({
+    user: await getUser(request.headers),
+    db: env.DB, // Your Worker's bindings
+  }),
 })
 ```
 
@@ -239,7 +242,18 @@ Each region then has 4, and Telefunc spreads the people over them. Cloudflare [b
 
 ### Per-region scale
 
-With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North America gets three. Include `locationFallback` (by default `weur`) in the map: it takes the people from all other regions.
+Here, Western Europe gets five and Eastern Europe two. People from all other regions go to `locationFallback`, and `jurisdiction` keeps the Durable Objects in the EU:
+
+```ts
+// worker.ts
+// Environment: server
+
+const telefunc = new Telefunc({
+  scale: { weur: 5, eeur: 2 },
+  locationFallback: 'weur',
+  jurisdiction: 'eu',
+})
+```
 
 ## See also
 
