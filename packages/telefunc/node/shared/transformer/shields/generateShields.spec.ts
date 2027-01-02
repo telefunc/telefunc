@@ -58,11 +58,12 @@ import { CHECKED_BY_TYPES, type ValueShield } from 'telefunc/__internal'
 type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }
 type Data = { user: User; roles?: Map<string, { name: string }> }
 class Doc {
+  declare static readonly [TELEFUNC_SHIELDS]: {}
+  static async open() { return new Doc() }
   declare readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never }
   readonly [CHECKED_BY_TYPES]: { types?: ValueShield } = {}
 }
-async function open() { return new Doc() }
-export async function onOpen() { return (await open())[CHECKED_BY_TYPES].types?.check('data', {}) }
+export async function onOpen() { return (await Doc.open())[CHECKED_BY_TYPES].types?.check('data', {}) }
 export async function onCall(doc: Doc) {}`,
   )
   const { onCall, onOpen } = await load('marker.telefunc.ts')

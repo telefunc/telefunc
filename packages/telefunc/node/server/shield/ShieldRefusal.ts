@@ -30,8 +30,7 @@ function logRefusal(telefuncId: TelefuncId | undefined, { subject, value, issues
   if (!isLogged()) return
   let source = 'Telefunc'
   if (telefuncId) source = formatTelefuncId(telefuncId)
-  const detail = formatIssues(issues)
-  const parts = [`${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${source} refused ${subject}: ${detail}.`]
+  const parts = [`${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${source} refused ${subject}: ${formatIssues(issues)}.`]
   // It can hold secrets, such as a password
   if (!isProduction()) parts.push(`Received: \`${formatValue(value)}\`.`)
   console.error(parts.join(' '))

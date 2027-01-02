@@ -27,7 +27,7 @@ import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
-import { isObject, markHandled } from 'telefunc/__internal'
+import { isObject, markHandled, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -50,6 +50,7 @@ type Room<
 > = RoomInstance<M, P, Pub, Pres>
 
 type RoomStatic = {
+  readonly [TELEFUNC_SHIELDS]?: {}
   create: typeof create
   get: typeof get
   getOrCreate: typeof getOrCreate

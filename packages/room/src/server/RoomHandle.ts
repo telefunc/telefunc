@@ -155,13 +155,10 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** Null for a join with `unique: 'reject'` whose identity is taken. */
   async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     const meta = await this.checks.meta(options.meta)
-    return this.joinWithCheckedMeta(store, { ...options, meta })
+    return this.admitChecked(store, { ...options, meta })
   }
 
-  private async joinWithCheckedMeta(
-    store: RoomStore,
-    options: NormalizedJoinOptions,
-  ): Promise<LocalParticipant | null> {
+  private async admitChecked(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
@@ -177,7 +174,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (joined) return participant
     if (unique === 'reject') return null
     // Another join took the identity at the same moment, and is replaced in turn.
-    return await this.joinWithCheckedMeta(store, options)
+    return await this.admitChecked(store, options)
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */
@@ -239,7 +236,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
-    return this.writes.publishText({ actor: 'server', from, data, retain, checks: this.checksFor(from) })
+    return this.writes.publish({ actor: 'server', from, data, retain, checks: this.checksFor(from) })
   }
 
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
@@ -250,7 +247,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (frame.text) message = decodeFrameMessage(frame)
     else message = frame.payload
     const checks = this.checksFor(frame.from)
-    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message, checks })
+    return this.writes.publish({ actor: 'server', frame, framed, message, checks })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {

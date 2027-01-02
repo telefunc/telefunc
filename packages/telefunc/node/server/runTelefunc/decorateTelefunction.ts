@@ -35,7 +35,8 @@ function decorateTelefunction({ telefuncFilePath, appRootDir, types }: TelefuncF
       const type = getShieldedType({ types, ref })
       const checks = value?.[CHECKED_BY_TYPES]
       if (!type || !checks) return
-      checks.types = ValueShield.forCall({ telefunctionName: name, telefuncFilePath }, type, checks.types)
+      checks.types = new ValueShield({ telefunctionName: name, telefuncFilePath })
+      checks.types.addType(type)
     }
     if (isPromise(result)) void markHandled(result.then(attach))
     else attach(result)

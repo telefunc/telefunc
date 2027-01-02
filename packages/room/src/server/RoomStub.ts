@@ -14,7 +14,7 @@ import {
   type OrderingInfo,
   type ChannelPublishAck,
 } from 'telefunc/__internal'
-import type { RoomChecks } from './RoomChecks.js'
+import { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
@@ -99,7 +99,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly roster: RosterStream
-  private readonly checks: RoomChecks
+  readonly checks: RoomChecks
   /** The members its client joined, each with its `selfDelivery`. */
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
@@ -124,7 +124,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   constructor({ room, roster, end, shield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
-    this.checks = room.checks.forPage(shield)
+    this.checks = new RoomChecks(room.checks.schema, shield)
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)
@@ -198,10 +198,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** The presence of the members its client joined: one of a member that left since, or
    *  that the presence's type or rule refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
-    const { checks } = this
     for (const [id, presence] of entries) {
       if (!this.members.has(id)) continue
-      const accepted = readPagePresence({ stub: this, id, presence, checks })
+      const accepted = readPagePresence({ stub: this, id, presence })
       if (accepted === undefined) continue
       this.room.replica.presenceExchange.set(id, accepted)
     }
@@ -256,12 +255,12 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private async publishText(publish: RoomDataPublish): Promise<ChannelPublishAck> {
     const { from, data, retain } = publish
     this.requireMember(from)
-    return await this.room.writes.publishText({ actor: 'page', checks: this.checks, from, data, retain })
+    return await this.room.writes.publish({ actor: 'page', checks: this.checks, from, data, retain })
   }
 
   private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
     this.requireMember(publish.frame.from)
-    return await this.room.writes.publishBinaryFrame(publish)
+    return await this.room.writes.publish(publish)
   }
 
   // Membership

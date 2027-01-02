@@ -39,6 +39,7 @@ class TableMaker {
     const pending = new Set(Object.values(entry.shields))
     if (pending.size === 0) return false
     for (const child of pending) {
+      if (typeof child === 'number' && this.types[child]?.parameter) return false
       const index = this.followAliases(child)
       if (typeof index !== 'number') continue
       const part = this.getEntry(index)

@@ -1,8 +1,8 @@
 export { readCalls }
 export type { Call }
 
-import { SyntaxKind, type CallExpression, type Node } from 'typescript/ast'
-import * as ts from 'typescript/ast/is'
+import { SyntaxKind, type Node, type PropertyAccessExpression } from 'typescript/ast'
+import { isAwaitExpression, isCallExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
 import type { Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
@@ -18,43 +18,42 @@ async function readCalls(file: string, code: string, program: Program, reader: T
   if (code.startsWith('\uFEFF')) offset = 1
   // The file on disk may already have changed since the bundler read it.
   if (!module || module.text !== code.slice(offset)) return []
-  const calls: CallExpression[] = []
+  const methods: PropertyAccessExpression[] = []
   function visit(node: Node): void {
-    if (ts.isCallExpression(node)) calls.push(node)
+    if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) methods.push(node.expression)
     node.forEachChild(visit)
   }
   visit(module)
-  if (calls.length === 0) return []
-  const types = await checker.getTypeAtLocation(calls)
-  const refs = await Promise.all(types.map(readResult))
-  const found: Call[] = []
-  for (const [i, ref] of refs.entries()) {
-    if (ref === undefined) continue
-    const call = getAt(calls, i)
+  if (methods.length === 0) return []
+  const receivers = await checker.getTypeAtLocation(methods.map((method) => method.expression))
+  const found = await Promise.all(receivers.map(readCall))
+  return found.filter((call) => call !== undefined)
+
+  async function readCall(receiver: Type, index: number) {
+    if (!(await marked(receiver))) return
+    const { parent: call, name } = getAt(methods, index)
+    const result = await checker.getAwaitedType(await checker.getTypeAtLocation(call))
+    if (!result) return
+    const type = await marked(result)
+    if (!type) return
+    const ref = await reader.found.add(type, { position: 'returned', stopsBuild: false, path: [] })
     let expression: Node = call
-    if (ts.isAwaitExpression(call.parent)) expression = call.parent
+    if (isAwaitExpression(call.parent)) expression = call.parent
     // Wrapping obj?.open() would end the chain before .join().
     let { end } = expression
     let continuation = ''
-    if (ts.isOptionalChain(call) && ts.isOptionalChain(call.parent)) {
+    if (isOptionalChain(call) && isOptionalChain(call.parent)) {
       const next = getAt(call.parent.getChildren(), 1)
       end = next.getStart()
       if (next.kind === SyntaxKind.DotToken) continuation = '?'
       if (next.kind === SyntaxKind.OpenBracketToken) continuation = '?.'
     }
-    let name = call.expression.getText()
-    if (ts.isPropertyAccessExpression(call.expression)) name = call.expression.name.text
-    const start = expression.getStart() + offset
-    found.push({ start, end: end + offset, name, ref, continuation })
+    return { start: expression.getStart() + offset, end: end + offset, name: name.text, ref, continuation }
   }
-  return found
 
-  async function readResult(type: Type) {
-    const awaited = await checker.getAwaitedType(type)
-    if (!awaited) return
-    const result = await checker.getNonNullableType(awaited)
-    const properties = await checker.getPropertiesOfType(result)
-    if (!properties.some((property) => property.escapedName === program.namedTypes.markerName)) return
-    return reader.found.add(result, { position: 'returned', stopsBuild: false, path: [] })
+  async function marked(type: Type) {
+    const value = await checker.getNonNullableType(type)
+    const properties = await checker.getPropertiesOfType(value)
+    if (properties.some((property) => property.escapedName === program.namedTypes.markerName)) return value
   }
 }

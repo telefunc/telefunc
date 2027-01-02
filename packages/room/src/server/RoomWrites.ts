@@ -33,7 +33,7 @@ import {
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
 import { hasKey } from '../shared/hasKey.js'
-import { senderSnapshot } from '../shared/arguments.js'
+import { ownMessage, senderSnapshot } from '../shared/arguments.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -94,7 +94,7 @@ type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: 
 
 type MemberActor = Writer & { id: string }
 
-type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
+type PublishInput = TextPublish | FramedPublish
 
 /** A member's writes through one handle: a page's passes its rule, then each carries its sender's
  *  stamp, commits its cells with its event in one exchange, then runs its after-hook. */
@@ -139,7 +139,8 @@ class RoomWrites {
     const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
     return this.inCallOrder(turn, async (_, admitted) => {
       const isHost = id === this.incarnation.inc
-      if (rule || (!isHost && member.checks.checksMeta)) {
+      const checksMeta = member.checks.schema.meta || member.checks.types?.has('meta')
+      if (rule || (!isHost && checksMeta)) {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
@@ -162,36 +163,27 @@ class RoomWrites {
     data: unknown,
     send: (id: string, message: unknown, room: RoomIncarnation) => Promise<RoomSendReceipt>,
   ): Promise<RoomSendReceipt> {
+    const owned = ownMessage(data)
     return this.inCallOrder({ key: 'room' }, async (sent) => {
-      const message = await checks.message(data)
+      const message = await checks.message(owned)
       const publishing = send(this.incarnation.id, message, this.incarnation)
       sent()
       return publishing
     })
   }
 
-  publishText(publish: TextPublish): Promise<ChannelPublishAck> {
-    return this.publish({ kind: 'text', ...publish })
-  }
-
-  /** Receivers trust the frame's sender id, which every caller checked is the publisher's. */
-  publishBinaryFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    return this.publish({ kind: 'framed', ...publish })
-  }
-
   /** One call: the page's rule, a binary track's admission, then the commit; the
    *  after-hook runs once it answered. */
-  private async publish(input: PublishInput): Promise<ChannelPublishAck> {
-    const { from, message: original, retain, lossy, lane, key, track } = publishedAs(input)
+  async publish(input: PublishInput): Promise<ChannelPublishAck> {
+    let { from, message, retain, lossy, lane, key, track } = publishedAs(input)
     const store = getRoomPlane().call()
     const rule = pageRule(this.owner, 'publish', input.actor)
-    const { sender, message, commit } = await this.inCallOrder(
+    const { sender, commit } = await this.inCallOrder(
       { key, id: from, hasRule: rule !== null },
       async (sent, admitted) => {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-        let message = original
-        if (input.kind === 'text' || input.frame.text) {
-          message = input.checks.message(original)
+        if ('data' in input || input.frame.text) {
+          message = input.checks.message(message)
           if (isPromise(message)) message = await message
         }
         const sender = this.memberSender(from)
@@ -199,7 +191,7 @@ class RoomWrites {
         if (rule) await rule(sender, message, { track })
         admitted()
         let payload: Uint8Array
-        if (input.kind === 'text') {
+        if ('data' in input) {
           const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
           payload = encodeRoomRecord(envelope)
         } else {
@@ -211,7 +203,7 @@ class RoomWrites {
         const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
         const committing = this.commit(store, target, payload, opts)
         sent()
-        return { sender, message, commit: acceptedOrThrow(this.incarnation.id, await committing) }
+        return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
       },
     )
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
@@ -455,17 +447,12 @@ function checkedFrame(input: FramedPublish, message: unknown): Uint8Array {
   if (!input.frame.text) return input.framed
   if (!input.checks.schema.message && message === input.message) return input.framed
   const { from, track, meta, retain, lossy } = input.frame
-  return encodeMessageFrame(from, message, {
-    track: publicTrack(track),
-    meta: meta ?? undefined,
-    retain,
-    lossy,
-  })
+  return encodeMessageFrame(from, message, { track: publicTrack(track), meta: meta ?? undefined, retain, lossy })
 }
 
 /** What `input` publishes and where: its lane, and the key its publishes keep call order by. */
 function publishedAs(input: PublishInput) {
-  if (input.kind === 'text') {
+  if ('data' in input) {
     const { from, data, retain } = input
     return { from, message: data, retain: retain === true, lossy: false, lane: SEMANTIC_LANE, key: from, track: null }
   }

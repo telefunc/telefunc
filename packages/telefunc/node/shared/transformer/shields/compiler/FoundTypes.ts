@@ -13,7 +13,7 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 type Position = 'argument' | 'message' | 'schemaArgument' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
-type FoundType = { definition: Entry | Ref; position: Position }
+type FoundType = { definition: Entry | Ref; position: Position; parameter?: boolean }
 
 /** Why the server can't check a type: `The type of ... depends on a type parameter` */
 type Reason =
@@ -61,7 +61,7 @@ class FoundTypes {
     if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) {
       return this.giveUp(type, at, 'contains larger and larger types')
     }
-    const found: FoundType = { definition: 'any', position: at.position }
+    const found: FoundType = { definition: 'any', position: at.position, parameter: type.isTypeParameter() }
     const place = this.addPlace(found)
     this.places.set(id, place)
     found.definition = await this.read(type, at)

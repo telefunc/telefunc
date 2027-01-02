@@ -8,12 +8,7 @@ import { DIRECTORY_PAGE_SIZE, type DirectoryEntry, type RoomHead } from '../back
 import type { RoomStore } from '../backend/RoomStore.js'
 import { participantGoneError, roomClosedError } from '../shared/errors.js'
 import { RoomError, isRoomError } from '../shared/RoomError.js'
-import {
-  assertKnownOptions,
-  ownMessage,
-  type NormalizedJoinOptions,
-  type OwnedParticipantRef,
-} from '../shared/arguments.js'
+import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
@@ -377,7 +372,7 @@ async function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendRec
   const id = roomIdOf(room)
   if (ServerRoom.isServerRoom(room)) {
     const { checks, writes } = ServerRoom.handleOf(room)
-    if (checks.schema.message) return writes.publishAsRoom(checks, ownMessage(data), sendRoomData)
+    if (checks.schema.message) return writes.publishAsRoom(checks, data, sendRoomData)
     data = checks.message(data)
   }
   return sendRoomData(id, data)

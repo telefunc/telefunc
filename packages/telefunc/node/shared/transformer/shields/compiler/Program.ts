@@ -99,9 +99,7 @@ class ProgramLoader {
     const files = new AppFiles(compiled, names, times, this.startedAt, this.options.tsconfig)
     const declarations = new Declarations(compiled)
     // The symbol for receiving checks is exported only by telefunc/__internal.
-    const hasAddons = names.some((file) => {
-      return file.endsWith('/__internal.d.ts') || file.endsWith('/__internal.ts')
-    })
+    const hasAddons = names.some((file) => file.endsWith('/__internal.d.ts') || file.endsWith('/__internal.ts'))
     return { snapshot, compiled, checker, files, declarations, namedTypes, hasAddons, isStale: false }
   }
 

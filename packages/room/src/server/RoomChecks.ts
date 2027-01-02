@@ -24,10 +24,6 @@ class RoomChecks {
     return new RoomChecks({ ...schema })
   }
 
-  forPage(shield: ValueShield): RoomChecks {
-    return new RoomChecks(this.schema, shield)
-  }
-
   message(value: unknown): unknown {
     if (!this.schema.message) return this.checkTypes('data', value)
     const parsed = checkSchema(this.schema.message, value, 'a room message')
@@ -37,10 +33,6 @@ class RoomChecks {
   private checkTypes<T>(name: string, value: T): T {
     if (this.types) return this.types.check(name, value)
     return value
-  }
-
-  get checksMeta(): boolean {
-    return this.schema.meta !== undefined || this.types?.has('meta') === true
   }
 
   async meta(meta: ParticipantMeta): Promise<ParticipantMeta> {
