@@ -138,7 +138,8 @@ class RoomWrites {
     const rule = pageRule(this.owner, 'meta', member.actor)
     const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
     return this.inCallOrder(turn, async (_, admitted) => {
-      if (rule || member.checks.checksMeta) {
+      const isHost = id === this.incarnation.inc
+      if (rule || (!isHost && member.checks.checksMeta)) {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
