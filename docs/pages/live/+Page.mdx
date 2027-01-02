@@ -6,6 +6,7 @@ import DrizzleSetup from './DrizzleSetup.mdx'
 import DrizzleTransaction from './DrizzleTransaction.mdx'
 import KyselySetup from './KyselySetup.mdx'
 import PrismaSetup from './PrismaSetup.mdx'
+import PrismaTransaction from './PrismaTransaction.mdx'
 import { updates } from './updates'
 
 Add `.live()` to a query, and its result stays up to date on every page that shows it:
@@ -457,15 +458,7 @@ export async function onLoadSidebar() {
 Every write through your wrapped database updates the pages: from a telefunction, a webhook or a background job. A transaction updates them once, when it commits:
 
 :::Choice{#Prisma}
-```ts ts-only
-// orders.ts
-// Environment: server
-
-await db.transaction(async (tx) => {
-  await tx.orm.public.Order.create({ productId, userId })
-  await tx.orm.public.Product.where({ id: productId }).updateAll({ status: 'sold' })
-})
-```
+<PrismaTransaction />
 :::
 
 :::Choice{#Drizzle}

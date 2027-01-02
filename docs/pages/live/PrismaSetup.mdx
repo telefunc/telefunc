@@ -15,6 +15,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 
 export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
 export const Todo = db.orm.public.Todo
+export const User = db.orm.public.User
 ```
 :::
 
@@ -34,5 +35,6 @@ const path = 'app.db'
 
 export const db = livePrisma(sqlite({ contract, path }), path) // [!code highlight]
 export const Todo = db.orm.Todo
+export const User = db.orm.User
 ```
 :::
