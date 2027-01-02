@@ -5,7 +5,7 @@ import type { Symbol, TemplateLiteralType, Type, UnionType } from 'typescript/as
 import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
-import { FoundTypes, inside, type At } from './FoundTypes.js'
+import { FoundTypes, inside, type At, type FoundType } from './FoundTypes.js'
 import { FunctionReader } from './FunctionReader.js'
 import { getConstraint, leaveOutMixed } from './getConstraint.js'
 import { ListReader } from './ListReader.js'
@@ -28,7 +28,7 @@ class TypeReader {
   private readonly lists: ListReader
 
   constructor(private readonly program: Program) {
-    this.found = new FoundTypes((type, at) => this.read(type, at))
+    this.found = new FoundTypes((type, at, found) => this.read(type, at, found))
     this.lists = new ListReader(program, this.found)
     this.functions = new FunctionReader(program, this.found, this.lists)
   }
@@ -57,12 +57,12 @@ class TypeReader {
     return this.found.addEntry({ kind: 'shielded', value: 'function', shields: { args, return: result } }, returned)
   }
 
-  private async read(type: Type, at: At): Promise<Entry | Ref> {
+  private async read(type: Type, at: At, found: FoundType): Promise<Entry | Ref> {
     if (type.isBigIntLiteralType()) return { kind: 'bigint', digits: String(type.value) }
     if (type.isStringLiteralType() || type.isNumberLiteralType()) return { kind: 'const', value: type.value }
     if (type.isBooleanLiteralType()) return { kind: 'const', value: type.value }
     if (type.isUnionType()) return this.readUnion(type, at)
-    const constraint = await getConstraint(type, this.program)
+    const constraint = await getConstraint(type, this.program, found)
     if (typeof constraint === 'string') return this.found.giveUp(type, at, constraint)
     if (constraint.id !== type.id) return this.found.add(constraint, at)
     // `Uppercase<string>`

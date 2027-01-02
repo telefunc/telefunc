@@ -9,8 +9,9 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
  *  - `argument`: from a page, with its call. The server checks it.
  *  - `message`: what a page sends to a function or a channel. The server checks it. It can't hold functions or channels.
  *  - `schemaArgument`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
+ *  - `opening`: a server call may skip a message type that a page must still check.
  *  - `returned`: from a telefunction. The server only looks for functions and channels. */
-type Position = 'argument' | 'message' | 'schemaArgument' | 'returned'
+type Position = 'argument' | 'message' | 'schemaArgument' | 'returned' | 'opening'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
 type FoundType = { definition: Entry | Ref; position: Position; parameter?: boolean }
@@ -47,7 +48,7 @@ class FoundTypes {
   readonly files = new Set<string>()
   private readonly places = new Map<string, number>()
 
-  constructor(private readonly read: (type: Type, at: At) => Promise<Entry | Ref>) {}
+  constructor(private readonly read: (type: Type, at: At, found: FoundType) => Promise<Entry | Ref>) {}
 
   /** Reads `type` and all that it's made of. */
   async add(type: Type, at: At): Promise<Ref> {
@@ -64,7 +65,7 @@ class FoundTypes {
     const found: FoundType = { definition: 'any', position: at.position, parameter: type.isTypeParameter() }
     const place = this.addPlace(found)
     this.places.set(id, place)
-    found.definition = await this.read(type, at)
+    found.definition = await this.read(type, at, found)
     return place
   }
 

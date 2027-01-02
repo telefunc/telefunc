@@ -4,9 +4,7 @@ import { assertTelefunction } from './assertTelefunction.js'
 import { registerTelefunction } from './loadTelefuncFilesUsingRegistration.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import { wrapTelefunction } from '../shield/callFromServer.js'
-import { markHandled } from '../../../utils/markHandled.js'
-import { isPromise } from '../../../utils/isPromise.js'
-import { CHECKED_BY_TYPES, ValueShield, type CheckedByTypes } from '../shield/ValueShield.js'
+import { CHECKED_BY_TYPES, ValueShield } from '../shield/ValueShield.js'
 import { getShieldedType, telefunctionShields, type FileTypes } from '../shield/telefunction.js'
 import type { Telefunction } from '../types.js'
 
@@ -30,17 +28,12 @@ function decorateTelefunction({ telefuncFilePath, appRootDir, types }: TelefuncF
     return telefunction
   }
 
-  decorate.check = (ref: number, name: string, result: CheckedByTypes | Promise<CheckedByTypes>) => {
-    function attach(value: CheckedByTypes) {
-      const type = getShieldedType({ types, ref })
-      const checks = value?.[CHECKED_BY_TYPES]
-      if (!type || !checks) return
-      checks.types = new ValueShield({ telefunctionName: name, telefuncFilePath })
-      checks.types.addType(type)
-    }
-    if (isPromise(result)) void markHandled(result.then(attach))
-    else attach(result)
-    return result
+  decorate.typed = (ref: number, name: string, receiver: object | null | undefined) => {
+    const type = getShieldedType({ types, ref })
+    if (!type || !receiver) return receiver
+    const shield = new ValueShield({ telefunctionName: name, telefuncFilePath })
+    shield.addType(type)
+    return Object.create(receiver, { [CHECKED_BY_TYPES]: { value: shield } })
   }
   return decorate
 }

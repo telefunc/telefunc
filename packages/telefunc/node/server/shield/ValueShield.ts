@@ -11,7 +11,7 @@ import { UnionType } from './types/UnionType.js'
 
 const CHECKED_BY_TYPES = Symbol.for('telefunc.checkedByTypes')
 
-type CheckedByTypes = { readonly [CHECKED_BY_TYPES]: { types?: ValueShield } }
+type CheckedByTypes = { readonly [CHECKED_BY_TYPES]?: ValueShield }
 
 /** Checks what a page or the server sends to a value, by the names declared at `[TELEFUNC_SHIELDS]`. */
 class ValueShield {

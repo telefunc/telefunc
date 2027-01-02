@@ -31,22 +31,24 @@ class TableMaker {
     this.needed = this.findNeeded()
   }
 
-  /** A package instance, with no unreadable types among the messages it accepts. */
+  /** Omit unreadable messages from a server opening. A generic opening has no check of its own. */
   canCheck(ref: Ref): boolean {
     if (typeof ref !== 'number') return false
     const entry = this.types[ref]?.definition
     if (typeof entry !== 'object' || entry.kind !== 'shielded' || entry.value !== 'instance') return false
-    const pending = new Set(Object.values(entry.shields))
-    if (pending.size === 0) return false
-    for (const child of pending) {
-      if (typeof child === 'number' && this.types[child]?.parameter) return false
-      const index = this.followAliases(child)
-      if (typeof index !== 'number') continue
-      const part = this.getEntry(index)
-      if (part.kind === 'unreadable') return false
-      for (const nested of getRefs(part)) pending.add(nested)
+    for (const [name, root] of Object.entries(entry.shields)) {
+      const pending = new Set([root])
+      for (const child of pending) {
+        if (typeof child === 'number' && this.types[child]?.parameter) return false
+        const index = this.followAliases(child)
+        if (typeof index !== 'number') continue
+        const part = this.getEntry(index)
+        if (part.kind === 'unreadable' && part.reason === 'depends on a type parameter') return false
+        if (part.kind === 'unreadable') delete entry.shields[name]
+        for (const nested of getRefs(part)) pending.add(nested)
+      }
     }
-    return true
+    return Object.keys(entry.shields).length > 0
   }
 
   /** Reserve a slot before following references because a type can refer to itself. */

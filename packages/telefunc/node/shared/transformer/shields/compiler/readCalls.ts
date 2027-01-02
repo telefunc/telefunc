@@ -2,14 +2,14 @@ export { readCalls }
 export type { Call }
 
 import { SyntaxKind, type Node, type PropertyAccessExpression } from 'typescript/ast'
-import { isAwaitExpression, isCallExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
+import { isCallExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
 import type { Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Program } from './Program.js'
 import type { TypeReader } from './TypeReader.js'
 
-type Call = { start: number; end: number; name: string; ref: Ref; continuation: string }
+type Call = { start: number; end: number; name: string; ref: Ref; optionalDot?: number }
 
 async function readCalls(file: string, code: string, program: Program, reader: TypeReader): Promise<Call[]> {
   const { checker, compiled } = program
@@ -31,24 +31,20 @@ async function readCalls(file: string, code: string, program: Program, reader: T
 
   async function readCall(receiver: Type, index: number) {
     if (!(await marked(receiver))) return
-    const { parent: call, name } = getAt(methods, index)
+    const method = getAt(methods, index)
+    const { parent: call, expression, name } = method
+    if (expression.kind === SyntaxKind.SuperKeyword) return
     const result = await checker.getAwaitedType(await checker.getTypeAtLocation(call))
     if (!result) return
     const type = await marked(result)
     if (!type) return
-    const ref = await reader.found.add(type, { position: 'returned', stopsBuild: false, path: [] })
-    let expression: Node = call
-    if (isAwaitExpression(call.parent)) expression = call.parent
-    // Wrapping obj?.open() would end the chain before .join().
-    let { end } = expression
-    let continuation = ''
-    if (isOptionalChain(call) && isOptionalChain(call.parent)) {
-      const next = getAt(call.parent.getChildren(), 1)
-      end = next.getStart()
-      if (next.kind === SyntaxKind.DotToken) continuation = '?'
-      if (next.kind === SyntaxKind.OpenBracketToken) continuation = '?.'
+    const ref = await reader.found.add(type, { position: 'opening', stopsBuild: false, path: [] })
+    // In box?.room.join(), wrapping box?.room would end the chain before .join().
+    let optionalDot
+    if (isOptionalChain(expression) && !method.questionDotToken) {
+      optionalDot = getAt(method.getChildren(), 1).getStart() + offset
     }
-    return { start: expression.getStart() + offset, end: end + offset, name: name.text, ref, continuation }
+    return { start: expression.getStart() + offset, end: expression.end + offset, name: name.text, ref, optionalDot }
   }
 
   async function marked(type: Type) {

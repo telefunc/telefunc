@@ -1,12 +1,12 @@
 export { getConstraint, leaveOutMixed }
 
 import { SignatureKind, TypeFlags, type Checker, type IntersectionType, type Type } from 'typescript/async'
-import type { Reason } from './FoundTypes.js'
+import type { FoundType, Reason } from './FoundTypes.js'
 import type { Program } from './Program.js'
 
 /** What `type` is once each type parameter in it is replaced by its constraint, and an intersection by what it amounts to:
  *  `string` for the `T` of `<T extends string>`. If that isn't exact, as for `Pick<User, Key>`, the reason. */
-async function getConstraint(type: Type, program: Program): Promise<Type | Reason> {
+async function getConstraint(type: Type, program: Program, found?: FoundType): Promise<Type | Reason> {
   const { checker } = program
   if (await isOpen(type)) return 'depends on a type parameter'
   if (type.isTypeParameter()) {
@@ -15,6 +15,7 @@ async function getConstraint(type: Type, program: Program): Promise<Type | Reaso
   }
   let constraint = type
   if (await isVariable(type)) constraint = (await checker.getBaseConstraintOfType(type)) ?? type
+  if (found && constraint.id !== type.id) found.parameter = true
   if (constraint.isIntersectionType()) return readIntersection(constraint, program)
   return constraint
 }
