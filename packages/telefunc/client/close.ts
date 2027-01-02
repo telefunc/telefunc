@@ -40,8 +40,8 @@ function isClosable(value: object): value is Closable {
  *
  *  ```ts
  *  import { close } from 'telefunc/client'
- *  const { room, channel } = await onOpenChat()
- *  close(channel)
+ *  const chat = await onJoinChat(roomId)
+ *  await close(chat)
  *  ```
  *
  *  https://telefunc.com/close

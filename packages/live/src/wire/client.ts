@@ -87,7 +87,10 @@ class ClientLive<T> implements Live<T> {
   }
 
   onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
-    assertUsage(this.mode !== 'stale', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
+    assertUsage(
+      this.mode !== 'stale',
+      'Use either `onChange()` or `onStale()` on a `Live`, not both. See https://telefunc.com/live-methods#live-query',
+    )
     // Before choosing the mode: a callback that is never added doesn't make it fetch again.
     if (this.isClosed || opts?.signal?.aborted) return () => {}
     if (this.mode === undefined) {
@@ -99,7 +102,10 @@ class ClientLive<T> implements Live<T> {
   }
 
   onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
-    assertUsage(this.mode !== 'change', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
+    assertUsage(
+      this.mode !== 'change',
+      'Use either `onChange()` or `onStale()` on a `Live`, not both. See https://telefunc.com/live-methods#live-query',
+    )
     if (this.isClosed || opts?.signal?.aborted) return () => {}
     this.mode = 'stale'
     if (!this.hadStale) return this.staleCallbacks.add(callback, opts)

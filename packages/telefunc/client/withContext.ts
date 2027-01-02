@@ -19,11 +19,11 @@ type StreamCallContext = {
 type ChannelCallContext = {
   /** Channel transports — overrides `config.channel.transports` for this call. */
   transports?: ChannelTransports
-  /** Cache key — calls sharing it share a `ClientConnection`; distinct keys are isolated. */
+  /** Browser and React Native calls share a connection per client, URL, transports and key. */
   connectionKey?: string
   /** Milliseconds to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
    * https://telefunc.com/withContext
-   * @default 60000
+   * @default `config.channel.idleTimeout` in browsers and React Native, `0` elsewhere
    */
   idleTimeout?: number
 }

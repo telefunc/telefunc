@@ -24,17 +24,17 @@ return channel.client // What the page gets
 
 | Method | Description |
 |---|---|
-| `send(data)` | Send a message. Await to apply backpressure. |
-| `send(data, { ack: true })` | Send and await acknowledgement. |
-| `sendBinary(data)` | Send binary data. Await to apply backpressure. |
-| `sendBinary(data, { ack: true })` | Send binary and await acknowledgement. |
-| `send(data, { lossy: true })` | Send where only the newest message matters, such as a pointer's position: a receiver that falls behind skips to the newest. |
+| `send(data)` | Send a message. Await it before sending the next. |
+| `send(data, { ack: true })` | Resolves to the listener's reply. |
+| `sendBinary(data)` | Send bytes. Await it before sending more. |
+| `sendBinary(data, { ack: true })` | Resolves to the binary listener's reply. |
+| `send(data, { lossy: true })` | A receiver that falls behind skips to the newest message. |
 | `sendBinary(data, { lossy: true })` | Send binary where only the newest message matters. |
 | `listen(cb)` | Receive messages. Return a value to ack. Returns an unlisten function. |
 | `listenBinary(cb)` | Receive binary. Return a value to ack. Returns an unlisten function. |
 | `messages({ signal? }?)` | `{ type, data }` of text and binary messages, in a `for await` loop. |
 | `onOpen(cb)` | Called when the channel opens. |
-| `onClose(cb)` | Called when the channel closes. |
+| `onClose(cb)` | `cb(err)` when the channel closes. See <Link href="/errors#channels">errors</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. |
 | `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
 | `isConnected` | Whether the other side is connected. |

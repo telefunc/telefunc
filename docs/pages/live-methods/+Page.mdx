@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server & client.
 
-To return your first live query, follow <Link href="/live">the guide</Link>.
+A telefunction returns a <Link href="/live">live query</Link> on its own. To combine several, use <Link href="#derived">`derived()`</Link>.
 
 ## Live query
 
@@ -11,11 +11,11 @@ What the page gets from `const todos = await onLoad()`:
 | Method | What it does |
 |---|---|
 | `todos.data` | The latest result |
-| `todos.onChange(cb)` | Calls you after each update, and when `isConnected` or `isClosed` changes |
+| `todos.onChange(cb)` | Refetches automatically. Calls `cb()` after each update and when `isConnected` or `isClosed` changes |
 | `todos.onStale(cb)` | Calls you once when the result may be out of date, to refetch it yourself. Use it in place of `onChange()` |
 | `todos.onClose(cb)` | Tells you why the query ended: `cb(err)`, with `null` after `close()` |
 | `todos.onDisconnect(cb)` / `todos.onReconnect(cb)` | The page lost its connection or got it back |
-| `todos.isConnected` | Whether updates arrive right now |
+| `todos.isConnected` | `false` while reconnecting or once closed |
 | `todos.isClosed` | `true` once the query ended |
 | `todos.close()` / `todos.closed` | Stops listening / a promise of why it ended, `null` after `close()` |
 
@@ -23,7 +23,7 @@ What the page gets from `const todos = await onLoad()`:
 
 A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, from `@telefunc/live/tanstack-query`: `watch(onLoad, ...args)`.
 
-## `derived()`
+## `derived()`{#derived}
 
 <Link href="/live#derived-values">Combines live queries</Link>, from `@telefunc/live`: `derived(() => value)`.
 
@@ -37,9 +37,9 @@ A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, fr
 | `liveKysely(db, pool)` | `@telefunc/live/kysely/postgres` |
 | `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
 
-Each returns the same client with `.live()` at the end of every query, also of raw SQL. Only raw SQL in Drizzle with `better-sqlite3`, `bun:sqlite` or `node:sqlite` doesn't have it.
+Each adds `.live()` to reads, including raw SQL, except raw SQL in Drizzle with `better-sqlite3`, `bun:sqlite` or `node:sqlite`.
 
-If two databases have tables with the same names, name each one: `liveDrizzle(db, { name: 'shop' })`. The option comes last in all of them.
+All take an optional last argument `{ name?, transport? }`. Use distinct names for databases that share table names. The default transport is <Link href="/broadcast-config">Broadcast's</Link>.
 
 ## See also
 

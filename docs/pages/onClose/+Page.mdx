@@ -6,32 +6,31 @@ Release resources when a <Link href="/stream">stream</Link> ends, whether it fin
 
 | API | Side | Called when |
 |---|---|---|
-| <Link href="#context-onclose">`context.onClose(cb)`</Link> | Server | Every stream of the call has closed |
+| <Link href="#context-onclose">`context.onClose(cb)`</Link> | Server | The call and its streams have ended |
 | <Link href="#context-signal">`context.signal`</Link> | Server | At the same moment, as an `AbortSignal` |
 | <Link href="#channel-onclose">`channel.onClose(cb)`</Link> | Both | That one channel has closed |
 
 ## `context.onClose()`
 
-Use <Link href="/getContext">`getContext()`</Link> to clean up a subscription, timer or database cursor:
-
 ```ts ts-only
-// Ticker.telefunc.ts
+// Voice.telefunc.ts
 // Environment: server
 
 import { Channel, getContext } from 'telefunc'
 
-export async function onWatchPrice(symbol: string) {
-  const { onClose } = getContext()
-  const channel = new Channel<never, number>()
-  const unsubscribe = priceFeed.subscribe(symbol, (price) => channel.send(price))
-  onClose(unsubscribe) // Stop listening when the call ends
+export async function onTalk() {
+  const channel = new Channel()
+  const call = startCall()
+  channel.listenBinary((bytes) => call.hear(bytes))
+  call.onAudio((bytes) => channel.sendBinary(bytes))
+  getContext().onClose(() => call.stop())
   return channel.client
 }
 ```
 
 ## `context.signal`
 
-Pass the signal to anything that accepts an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) to stop work when the call ends:
+The [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) from <Link href="/getContext">`getContext()`</Link> aborts when the call ends.
 
 ```ts
 // Report.telefunc.ts
@@ -49,13 +48,14 @@ export async function onLoadReport() {
 ## `channel.onClose()`
 
 ```ts
-// Ticker.ts
+// Voice.ts
 // Environment: client
 
-import { onWatchPrice } from './Ticker.telefunc'
+import { onTalk } from './Voice.telefunc'
 
-const channel = await onWatchPrice('AAPL')
-channel.listen((price) => showPrice(price))
+const channel = await onTalk()
+channel.listenBinary(play)
+record((bytes) => channel.sendBinary(bytes))
 channel.onClose((err) => {
   if (err) showError(err)
 })
@@ -63,7 +63,7 @@ channel.onClose((err) => {
 
 After a normal `close()`, `err` is `null`. A temporary <Link href="/delivery#reconnection">disconnect</Link> leaves the channel open.
 
-Rooms, shared documents and live queries also have `onClose()`. See <Link href="/room-methods#room">room errors</Link>, <Link href="/yjs-methods">document errors</Link> and <Link href="/errors#channels">channel errors</Link>.
+Rooms, shared documents and live queries also have `onClose()`. See <Link href="/room-methods#err">room errors</Link>, <Link href="/yjs-methods#doc">document errors</Link> and <Link href="/errors#channels">channel errors</Link>.
 
 ## See also
 

@@ -451,8 +451,8 @@ const Broadcast = {
     const payload = textPayload(stringifyValue(data, 'publish'), options?.lossy)
     return publishOnPlane({ key, kind: 'text' }, payload)
   },
-  /** Receive `(data, info)` for each publish to `key`, in effect once it gets
-   *  what any server publishes to `key`. */
+  /** Receive `(data, info)` for each publish to `key`. Returns a function to
+   *  unsubscribe. Its `opened` resolves when the subscription takes effect or you remove it. */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: SubscribeOptions): Unsubscribe {
     return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options)
   },

@@ -16,7 +16,9 @@ Set `REDIS_URL` on every server. Point every Telefunc server at the same Redis 5
 import IORedis from 'ioredis'
 import { installRedis } from '@telefunc/redis'
 
-const redis = new IORedis(process.env.REDIS_URL!)
+const url = process.env.REDIS_URL
+if (!url) throw new Error('Set REDIS_URL')
+const redis = new IORedis(url)
 installRedis(redis)
 ```
 

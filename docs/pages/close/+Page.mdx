@@ -2,48 +2,40 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-Use `close()` to end a stream early, for example when someone leaves a chat:
+`close(value)` lets pending messages arrive. `abort(call)` stops the call immediately.
+
+## `close()`{#how-to-close}
+
+Pass the call, its result, or one value from it. For a pending call, `close()` waits for the answer and then closes it.
 
 ```ts ts-only
 // Chat.ts
 // Environment: client
 
 import { close } from 'telefunc/client'
-import { onOpenChat } from './Chat.telefunc'
+import { onJoinChat } from './Chat.telefunc'
 
-const chat = onOpenChat()
+const chat = onJoinChat(roomId)
 leaveButton.onclick = () => close(chat)
-const channel = await chat
-channel.subscribe((text) => showMessage(text))
+const { room } = await chat
+room.subscribe(showMessage)
 ```
 
-## When to close
-
-A stream closes when it finishes or the visitor leaves the page. The browser can also release a stream you stop using, but that can take a while. If a component listens to a stream, close it when the component unmounts.
-
-## How to close
-
-Use `close()` to let pending messages arrive, or `abort()` to stop immediately.
-
-### `close()`
-
-Pass the call, its result, or one thing from it. If you pass a pending call, it closes once the answer arrives:
-
 ```ts ts-only
-// Board.ts
+// Whiteboard.ts
 // Environment: client
 
 import { close } from 'telefunc/client'
-import { onOpenBoard } from './Board.telefunc'
+import { onOpenBoard } from './Whiteboard.telefunc'
 
-const board = await onOpenBoard(boardId)
-await close(board.notes) // Only the document
-// Or call close(board) to close the room and the document together
+const board = await onOpenBoard({ boardId })
+await close(board.doc) // Only the document
+// close(board) closes everything the call returned
 ```
 
-### `abort()`
+## `abort()`
 
-To stop at once, pass the call itself. It rejects with an `Abort`, and so does what you still read from it:
+Pass the call itself. A pending call rejects with an `Abort`. If the answer already arrived, the next read rejects.
 
 ```ts ts-only
 // Dashboard.ts
@@ -64,16 +56,6 @@ try {
 ```
 
 If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { signal })`</Link>.
-
-### Close one of them
-
-| What you have | How to close it |
-|---|---|
-| An `async function*` | `break` out of the `for await` loop, or call `gen.return(undefined)` |
-| A `ReadableStream` | `reader.cancel()` |
-| A <Link href="/channel-methods">channel</Link> on either side | `channel.close()`, or `channel.abort(value?)` to stop at once |
-| Your participant in a <Link href="/room">room</Link> | `me.leave()` |
-| A <Link href="/file-download">download</Link> | `download.cancel()` |
 
 To close everything from your server, use <Link href="/getContext#close">`getContext().close()`</Link>.
 

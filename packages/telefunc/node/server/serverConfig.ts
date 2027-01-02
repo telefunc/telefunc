@@ -101,9 +101,8 @@ type BroadcastConfigUser = {
    */
   reconnectTimeout?: number
   /**
-   * About how much memory this server's messages can use in Redis while they are kept for
-   * servers that are away, and on this server while they wait for Redis. On Cloudflare, how
-   * much a key's can use in its Durable Object, up to 32 MB. Also for rooms.
+   * Memory per server for messages kept during a disconnect with Postgres or Redis.
+   * On Cloudflare the limit applies per Durable Object, up to 32 MiB. Also for rooms.
    *
    * https://telefunc.com/broadcast-config
    *
@@ -146,7 +145,7 @@ type ChannelConfigUser = {
   reconnectTimeout?: number
   /** Milliseconds to keep the shared connection alive after its last channel closes. */
   idleTimeout?: number
-  /** How often, in milliseconds, the client sends a ping for channel health checks. */
+  /** Milliseconds without traffic before the client sends a ping. */
   pingInterval?: number
   /**
    * The maximum memory all channels on this server can use for buffered data.
@@ -195,7 +194,7 @@ type ConfigUser = {
   /**
    * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
    *
-   * https://telefunc.com/shield-config
+   * https://telefunc.com/config#shield
    *
    * @default true
    */
@@ -215,7 +214,7 @@ type ConfigUser = {
    * The most a page may send at once: the arguments of a call, or one message on a channel. Files and streams don't
    * count.
    *
-   * https://telefunc.com/maxPayloadSize
+   * https://telefunc.com/config#maxpayloadsize
    *
    * @default '1m'
    */

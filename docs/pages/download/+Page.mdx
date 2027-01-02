@@ -21,24 +21,22 @@ Pass a `ReadableStream` of bytes, a `File` or a `Blob`. The options are for a st
 | `name` | The name of the file. Without it, the page gets a `Blob`. |
 | `type` | Its media type |
 | `size` | Its size in bytes, for the progress and for `slice()`. `0` on the page if you leave it out. |
-| `lastModified` | When it was last changed |
+| `lastModified` | When it was last changed (ms since the Unix epoch). Only with `name`. |
 
 If you return the `File` or `Blob` itself, the page gets it once all of it has arrived.
 
-## Save it{#save}
+## Client methods{#save}
 
 What the page can do with `const video = await onDownloadVideo()`, once per download:
 
 | Method | What you get |
 |---|---|
 | `saveToMemory()` | A `File` or `Blob` in memory |
-| `saveToDisk()` | A `File` and a browser download or save dialog |
+| `saveToDisk({ mode }?)` | A `File` and a browser download or save dialog |
 | `saveToOpfs(path?)` | A `File` in [your site's private storage](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) |
 | `stream()` | A `ReadableStream` you can read one chunk at a time |
 | `bytes()`, `arrayBuffer()`, `text()` | All the bytes in memory as a `Uint8Array`, an `ArrayBuffer` or a string |
 | `slice(start?, end?, type?)` | A `Blob` for part of the download |
-
-To show the file, pass what you get from a `saveTo…()` method to `URL.createObjectURL()`.
 
 ## `saveToDisk({ mode })`
 

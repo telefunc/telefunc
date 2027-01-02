@@ -27,11 +27,11 @@ When your server reconnects in time, it receives the messages still available wi
 
 > A Cloudflare Durable Object keeps these messages in memory. A restart clears them.
 
-## Know when messages were missed
+## `onDeliveryLost`{#know-when-messages-were-missed}
 
 If your server can't recover a missed message, the affected room or broadcast channel on that server closes with a `NetworkError`. For a room, `room.onClose()` receives the error.
 
-For `Broadcast.subscribe()`, Telefunc logs it. To refresh your data, use `onDeliveryLost`, which gets the `key` and the `reason`:
+For `Broadcast.subscribe()`, Telefunc calls `onDeliveryLost({ key, reason })`. The default handler logs the loss.
 
 ```ts
 // server.ts
@@ -58,7 +58,7 @@ type BroadcastUnsubscribe =
   | { unsubscribe: () => void; opened: Promise<void> }
 ```
 
-- Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Increase `seq` by one per key across all servers, counting text and binary together. Telefunc treats a gap as a lost message. Set `timestamp` to a Unix timestamp in milliseconds.
+- Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Increase `seq` by one per key across all servers. Use separate keys for text and binary messages because Telefunc checks each listener for gaps. Set `timestamp` to a Unix timestamp in milliseconds.
 - Return an unsubscribe function if the listener is ready immediately. When your broker confirms subscriptions asynchronously, return `{ unsubscribe, opened }` and settle `opened` with that confirmation or error. Keep delivering across your broker's reconnects.
 - Release a listener's resources in `unsubscribe()`. Telefunc calls it even if `opened` rejects, and may start another listener while cleanup runs.
 - Copy binary payloads you keep for asynchronous sends so the publisher can reuse its buffer.

@@ -25,12 +25,12 @@ Only calls through `ask()` use these settings.
 | Option | What it does |
 |---|---|
 | `signal` | Cancels the call, and the channels it opened, when the [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) aborts. |
-| `headers` | Adds to <Link href="/config#headers">`config.headers`</Link> or the client's headers. Matching names override the defaults. |
+| `headers` | Adds to <Link href="/config#headers">`config.headers`</Link> or the client's headers. Matching names override the defaults. Shared connections use the first channel's headers. |
 | `telefuncUrl` | Replaces <Link href="/config#telefuncurl">`config.telefuncUrl`</Link>, or the client's `url`. |
 | `stream.transport` | <Link href="/transport#stream-transport">How streams travel</Link>. |
 | `channel.transports` | <Link href="/transport#channel-transport">How channels travel</Link>. |
 | `channel.connectionKey` | In a browser or React Native, the calls of one <Link href="/createClient">client</Link> with the same URL, transports and key share a connection. Use another key to open a separate connection. Elsewhere each call gets its own. |
-| `channel.idleTimeout` | Milliseconds to keep the connection open after the last channel closes. Set `0` to close it immediately. |
+| `channel.idleTimeout` | Milliseconds to keep the connection open after the last channel closes. Set `0` to close it after pending sends. |
 
 > Browsers and React Native use <Link href="/channel-config">`config.channel.idleTimeout`</Link> by default. Elsewhere the default is `0`.
 

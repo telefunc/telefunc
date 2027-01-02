@@ -10,9 +10,9 @@ On your server, from `@telefunc/yjs`:
 
 | Method | What it does |
 |---|---|
-| `Doc.open({ room, name, load?, save? })` | Opens a document. Pass `load` and `save` together. Telefunc groups nearby edits into one `save`. |
-| `Doc.allow(doc, { read?, edit? })` | Sets what the page may do. By default, it can only read. `edit` is `true`, or `({ after }) => boolean` for each change. `read` is `() => boolean`, asked before changes go to the page, and `false` closes the document there. |
-| `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
+| `Doc.open({ room, name, load?, save? })` | Opens a document in `room`. Pass `load()` and `save(bytes)` together. Telefunc groups nearby edits into one `save`. |
+| `Doc.allow(doc, { read?, edit? })` | Read-only by default. `edit` is a boolean or a function `edit({ after })` for each change. If `read()` returns `false` before an update, the document closes on the page. Both functions can return a boolean or a promise for one. |
+| `Doc.close({ room, name })` | Takes a room or its ID. Saves and closes the document for everyone. If the save fails, it throws and leaves the document open. |
 
 Opening and closing wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for your store to come back.
 
@@ -22,13 +22,13 @@ What `Doc.open()` returns, on your server and on the page:
 
 | Method | What it does |
 |---|---|
-| `doc.leave()` | Sends the last edits, and closes the document on this page only. On your server, it waits until `save` has stored your edits. |
-| `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
+| `doc.leave()` | Closes this copy after sending your edits. On a server, waits for `save` if provided. |
+| `doc.awareness(me?)` | On the page only. Returns this document's Yjs `Awareness`. Without `me`, you only watch. |
 | `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
 | `doc.onDisconnect(cb)` / `doc.onReconnect(cb)` | The page lost its connection or got it back. |
-| `doc.isConnected` | Whether your changes reach the server right now. |
+| `doc.isConnected` | `false` while reconnecting or once closed. |
 | `doc.isClosed` | `true` once the document closed. |
-| `doc.onError(cb)` | Called when an edit was undone. |
+| `doc.onError(cb)` | `cb(err)` when an edit was undone on the page. |
 | `doc.onClose(cb)` | Receives `null` on a normal close, an `Abort` if the user lost access or the call was aborted, or a `NetworkError` if the connection ended for good. |
 
 ## See also

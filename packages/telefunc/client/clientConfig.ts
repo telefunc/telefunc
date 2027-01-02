@@ -29,7 +29,7 @@ type ConfigUser = {
    *
    * @default /_telefunc
    *
-   * https://telefunc.com/telefuncUrl
+   * https://telefunc.com/config#telefuncurl
    */
   telefuncUrl?: string
   /** Additional headers sent along Telefunc HTTP requests */

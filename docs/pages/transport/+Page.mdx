@@ -1,6 +1,6 @@
 import { Link } from '@gemstack/docpress'
 
-**Environment**: client.
+**Environment**: server & client.
 
 These are the defaults for <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>:
 
@@ -30,7 +30,7 @@ How <Link href="/stream#async-generator">async generators</Link>, <Link href="/s
 
 ## Channels{#channel-transport}
 
-How <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> travel. They share one connection:
+In a browser or React Native, <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> share a connection for calls through the same client with the same URL, transports and <Link href="/withContext#options">connection key</Link>.
 
 | `config.channel.transports` | How it travels | Choose it |
 |---|---|---|
