@@ -1,4 +1,5 @@
-export { ValueShield }
+export { CHECKED_BY_TYPES, ValueShield }
+export type { CheckedByTypes }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
@@ -8,8 +9,14 @@ import type { ShieldedType } from './types/ShieldedType.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
 
-/** Checks what a page sends to one function, one channel, or one object of a package. The names are `args` and `return`
- *  for a function, else those that its type declares at `[TELEFUNC_SHIELDS]`, such as a channel's `data`. */
+const CHECKED_BY_TYPES = Symbol.for('telefunc.checkedByTypes')
+
+interface CheckedByTypes {
+  /** Receives the checks declared by the type of the call that made this value. */
+  [CHECKED_BY_TYPES](shield: ValueShield): void
+}
+
+/** Checks what a page or the server sends to a value, by the names declared at `[TELEFUNC_SHIELDS]`. */
 class ValueShield {
   private readonly types: ShieldedType[] = []
 

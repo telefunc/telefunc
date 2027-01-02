@@ -1,9 +1,11 @@
-export { checkCall, acceptValidated }
+export { checkCall, acceptValidated, checkSchema }
 
+import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
+import type { ShieldArg } from './schema/StandardSchema.js'
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import type { Telefunction } from '../types.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
-import { schemaIssues, type Validated } from './schema/validateArguments.js'
+import { schemaIssues, validateArguments, type Validated } from './schema/validateArguments.js'
 import { checkArguments, getTelefunctionType, telefunctionShields } from './telefunction.js'
 import { findShielded } from './types/findShielded.js'
 import type { ValueShield } from './ValueShield.js'
@@ -36,7 +38,14 @@ async function checkCall({ telefunction, args, telefuncId, shields }: Call) {
   return { handler: shield.handler, telefunctionArgs, resultType: type?.getShield('return'), isUnchecked }
 }
 
-type Sent = { telefuncId: TelefuncId; subject: string; args: unknown[] }
+/** One value an add-on checks with the same schemas as shield(). */
+function checkSchema(schema: ShieldArg, value: unknown, subject: string): unknown {
+  const args = [value]
+  const validated = validateArguments([schema], args)
+  return mapMaybePromise(validated, (result) => acceptValidated(result, { subject, args })[0])
+}
+
+type Sent = { telefuncId?: TelefuncId; subject: string; args: unknown[] }
 
 function acceptValidated({ value, issues }: Validated<unknown[]>, { telefuncId, subject, args }: Sent): unknown[] {
   if (!issues) return value

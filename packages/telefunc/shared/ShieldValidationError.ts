@@ -6,7 +6,7 @@ import { markErrorClass } from './markErrorClass.js'
 type ShieldIssue = { argument: number; path: (string | number)[]; message: string }
 
 class ShieldValidationError extends Error {
-  /** The issues reported by schemas passed to `shield()`, empty for other refusals. */
+  /** The issues reported by explicit schemas, empty for other refusals. */
   readonly issues: ShieldIssue[]
 
   constructor(message: string, issues: ShieldIssue[] = []) {
