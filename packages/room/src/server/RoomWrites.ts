@@ -182,7 +182,7 @@ class RoomWrites {
       { key, id: from, hasRule: rule !== null },
       async (sent, admitted) => {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-        if ('data' in input || input.frame.text) {
+        if (hasKey(input, 'data') || input.frame.text) {
           message = input.checks.message(message)
           if (isPromise(message)) message = await message
         }
@@ -191,7 +191,7 @@ class RoomWrites {
         if (rule) await rule(sender, message, { track })
         admitted()
         let payload: Uint8Array
-        if ('data' in input) {
+        if (hasKey(input, 'data')) {
           const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
           payload = encodeRoomRecord(envelope)
         } else {
@@ -452,7 +452,7 @@ function checkedFrame(input: FramedPublish, message: unknown): Uint8Array {
 
 /** What `input` publishes and where: its lane, and the key its publishes keep call order by. */
 function publishedAs(input: PublishInput) {
-  if ('data' in input) {
+  if (hasKey(input, 'data')) {
     const { from, data, retain } = input
     return { from, message: data, retain: retain === true, lossy: false, lane: SEMANTIC_LANE, key: from, track: null }
   }

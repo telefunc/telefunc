@@ -1,6 +1,6 @@
 export { ServerRoom, roomOf }
 
-import { CHECKED_BY_TYPES, type CheckedByTypes } from 'telefunc/__internal'
+import { CHECKED_BY_TYPES, type ValueShield } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertKnownOptions } from '../shared/arguments.js'
@@ -21,8 +21,9 @@ const SERVER_ROOM_BRAND: unique symbol = Symbol.for('telefunc.ServerRoom')
 
 /** The user's `Room` for one `Room.get()`: the public methods, over the handle that does
  *  the work, which Room's own code is given instead. */
-class ServerRoom extends RoomView implements Room, CheckedByTypes {
+class ServerRoom extends RoomView implements Room {
   readonly [SERVER_ROOM_BRAND] = true
+  declare readonly [CHECKED_BY_TYPES]?: ValueShield
   private readonly handle: RoomHandle
 
   constructor(options: RoomHandleOptions) {
@@ -30,10 +31,6 @@ class ServerRoom extends RoomView implements Room, CheckedByTypes {
     super(handle.remotes)
     this.handle = handle
     rooms.set(handle.state, this)
-  }
-
-  get [CHECKED_BY_TYPES]() {
-    return this.handle.checks
   }
 
   static isServerRoom(value: unknown): value is ServerRoom {
@@ -54,7 +51,7 @@ class ServerRoom extends RoomView implements Room, CheckedByTypes {
   join(options: UniqueJoinOptions): Promise<LocalParticipant | null>
   join(options?: JoinOptions): Promise<LocalParticipant>
   join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
-    return this.handle.join(options)
+    return this.handle.join(options, this[CHECKED_BY_TYPES])
   }
 
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant[] {

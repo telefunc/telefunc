@@ -2,7 +2,7 @@ export { roomStatics }
 export type { ParticipantInfo }
 
 import { assert, assertUsage } from '../utils/assert.js'
-import { BackendError, NotRunError, isObject } from 'telefunc/__internal'
+import { BackendError, NotRunError, isObject, type ValueShield } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { DIRECTORY_PAGE_SIZE, type DirectoryEntry, type RoomHead } from '../backend/contract.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -13,12 +13,10 @@ import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
 import type {
-  LocalParticipant,
   ParticipantMeta,
   RemoteParticipant,
   Room,
   RoomInfo,
-  RoomGetOptions,
   RoomMeta,
   RoomPermissions,
   RoomSendReceipt,
@@ -68,7 +66,7 @@ import { cancelClose } from './lifecycle/hold.js'
 import { repairRoomIndex } from './store/directory.js'
 import { ROOM_ALLOW_USAGE } from './common/constants.js'
 import { PAGE_ACTIONS } from './PageRules.js'
-import type { NormalizedRoomOptions } from './lazyRoom.js'
+import type { NormalizedRoomOptions, RoomOpening } from './lazyRoom.js'
 
 /** A participant as `Room.getParticipants(id)` reads it from the store: its
  *  fields, with no room view to act through. */
@@ -121,24 +119,20 @@ function roomNotFoundError(id: string): RoomError {
 async function createRoom(id: string, options: NormalizedRoomOptions): Promise<Room> {
   assertRoomId(id)
   const store = getRoomPlane().call()
-  const checks = RoomChecks.from(options.schema)
   const result = await tryCreateRoom(store, id, options)
   if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
   if (result.kind !== 'created') throw new RoomError('ROOM_EXISTS', `Room already exists: ${id}`)
-  ServerRoom.handleOf(result.room).checks = checks
-  return result.room
+  return result.replica.handle({ checks: new RoomChecks(options.schema, options.types) })
 }
 
-async function getRoom(id: string, { tail, schema }: RoomGetOptions): Promise<Room | null> {
-  const checks = RoomChecks.from(schema)
+async function getRoom(id: string, { tail, schema, types }: RoomOpening & { tail: boolean }): Promise<Room | null> {
   const store = getRoomPlane().call()
   const found = await findRoom(store, id)
   if (found === null) return null
   try {
-    const room = await openRoom(store, found)
-    const handle = ServerRoom.handleOf(room)
-    handle.checks = checks
-    if (tail === true) await handle.startTail(store)
+    const replica = await openReplica(store, found)
+    const room = replica.handle({ checks: new RoomChecks(schema, types) })
+    if (tail) await ServerRoom.handleOf(room).startTail(store)
     return room
   } catch (error) {
     if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null
@@ -147,10 +141,10 @@ async function getRoom(id: string, { tail, schema }: RoomGetOptions): Promise<Ro
 }
 
 // An existing view catches up as needed. A new one reads both the roster and the room's meta.
-async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomConfigRecord): Promise<ServerRoom> {
+async function openReplica(store: RoomStore, incarnation: RoomIncarnation & RoomConfigRecord): Promise<RoomReplica> {
   const { id } = incarnation
   const held = RoomReplica.of(incarnation.inc)
-  if (held !== undefined) return await held.sharedHandle(store)
+  if (held !== undefined) return await held.caughtUp(store)
   const [roster, meta] = await allSettledOrThrow([
     reapAndReadRoster(store, incarnation),
     requireRoomMeta(store, id, incarnation),
@@ -158,8 +152,8 @@ async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomCon
   const replica = RoomReplica.seeded(id, incarnation, meta, roster.members)
   // One seeded meanwhile for a join alone has read no roster: its catch-up
   // is a step of the call too.
-  if (replica.model.rosterKnown) return replica.handle()
-  return await replica.sharedHandle(store)
+  if (replica.model.rosterKnown) return replica
+  return await replica.caughtUp(store)
 }
 
 async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigRecord): Promise<StoredRoomMeta> {
@@ -171,15 +165,13 @@ async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigR
 async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail: boolean): Promise<Room> {
   assertRoomId(id)
   const store = getRoomPlane().call()
-  const checks = RoomChecks.from(options.schema)
   const result = await tryCreateRoom(store, id, options)
   if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
-  let room: ServerRoom
-  if (result.kind === 'created') room = result.room
-  else room = await openRoom(store, { id, ...configFromHead(result.head) })
-  const handle = ServerRoom.handleOf(room)
-  handle.checks = checks
-  if (tail) await handle.startTail(store)
+  let replica: RoomReplica
+  if (result.kind === 'created') replica = result.replica
+  else replica = await openReplica(store, { id, ...configFromHead(result.head) })
+  const room = replica.handle({ checks: new RoomChecks(options.schema, options.types) })
+  if (tail) await ServerRoom.handleOf(room).startTail(store)
   return room
 }
 
@@ -207,15 +199,17 @@ function allowRoom(room: Room, permissions: RoomPermissions): void {
   ServerRoom.handleOf(room).allow({ ...permissions })
 }
 
-async function joinRoom(room: RoomOrId, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
+async function joinRoom(room: RoomOrId, options: NormalizedJoinOptions, types?: ValueShield) {
   const id = roomIdOf(room)
   const store = getRoomPlane().call()
   const config = await requireRoom(store, id)
   // A view made for a join alone counts no member until a handle reads its roster.
   const replica =
     RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
-  const handle = ServerRoom.handleOf(replica.handle())
-  if (ServerRoom.isServerRoom(room)) handle.checks = ServerRoom.handleOf(room).checks
+  let checks: RoomChecks
+  if (ServerRoom.isServerRoom(room)) checks = ServerRoom.handleOf(room).checks.forJoin(types)
+  else checks = new RoomChecks(undefined, types)
+  const handle = ServerRoom.handleOf(replica.handle({ checks }))
   return await handle.admitParticipant(store, options)
 }
 
@@ -368,7 +362,7 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
     }))
 }
 
-async function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
+function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
   const id = roomIdOf(room)
   if (ServerRoom.isServerRoom(room)) {
     const { checks, writes } = ServerRoom.handleOf(room)
@@ -381,7 +375,10 @@ async function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendRec
 async function sendRoomData(id: string, data: unknown, room?: RoomIncarnation): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   const store = getRoomPlane().call()
-  const step = async () => room ?? requireRoom(store, id)
+  const step = () => {
+    if (room) return Promise.resolve(room)
+    return requireRoom(store, id)
+  }
   const send = async ({ inc }: RoomIncarnation) => {
     const target = { roomId: id, inc, lane: SEMANTIC_LANE }
     const commit = acceptedOrThrow(id, await commitLane(store, target, record))

@@ -57,6 +57,7 @@ import {
   type TextWantsChange,
 } from './lifecycle/replay.js'
 import { ServerRoom } from './room.js'
+import type { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import { RosterStream } from './lifecycle/RosterStream.js'
 import { StaleReads } from './lifecycle/StaleReads.js'
@@ -242,8 +243,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** A new handle on this view, given the parts of it a handle and its
    *  stubs, participants and writes use; a run of the room's host has one of its own,
    *  with its claim. */
-  handle(claim: string | null = null): ServerRoom {
+  handle({ checks, claim = null }: { checks: RoomChecks; claim?: string | null }): ServerRoom {
     return new ServerRoom({
+      checks,
       replica: this,
       lanePlan: this.lanePlan,
       roster: this.roster,
@@ -255,10 +257,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   // Catch up before giving another caller a handle on the same view.
-  async sharedHandle(store: RoomStore): Promise<ServerRoom> {
+  async caughtUp(store: RoomStore): Promise<RoomReplica> {
     await this.authority.catchUp(store)
     this.staleReads.caughtUp()
-    return this.handle()
+    return this
   }
 
   /** The view shows every member that joined until now. */

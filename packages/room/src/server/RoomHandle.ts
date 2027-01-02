@@ -1,6 +1,7 @@
 export { RoomHandle }
 export type { RoomHandleOptions }
 
+import type { ValueShield } from 'telefunc'
 import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -32,7 +33,7 @@ import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
-import { RoomChecks } from './RoomChecks.js'
+import type { RoomChecks } from './RoomChecks.js'
 import { RoomWrites, type MemberActor } from './RoomWrites.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -45,7 +46,10 @@ import type { JoinOptions, LocalParticipant, RoomPermissions, UniqueJoinOptions 
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
+type CheckedJoin = NormalizedJoinOptions & { checks: RoomChecks }
+
 type RoomHandleOptions = {
+  checks: RoomChecks
   replica: RoomReplica
   /** Where the handle's holders' wants replan. */
   lanePlan: LanePlan
@@ -88,7 +92,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private readonly localParticipants = new Map<string, ServerLocalParticipant>()
   private readonly admissions: Admissions
   readonly writes: RoomWrites
-  checks = new RoomChecks()
+  readonly checks: RoomChecks
 
   private readonly lanePlan: LanePlan
   private readonly roster: RosterStream
@@ -100,8 +104,9 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** Resolves once whoever that run joined has left. */
   private joinedLeft: Promise<unknown> = Promise.resolve()
 
-  constructor({ replica, lanePlan, roster, incomingDemand, acks, replicaLease, claim }: RoomHandleOptions) {
+  constructor({ replica, checks, lanePlan, roster, incomingDemand, acks, replicaLease, claim }: RoomHandleOptions) {
     this.replica = replica
+    this.checks = checks
     this.lanePlan = lanePlan
     this.roster = roster
     this.incomingDemand = incomingDemand
@@ -144,26 +149,27 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.declaredPermissions = permissions
   }
 
-  async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
+  async join(options?: JoinOptions | UniqueJoinOptions, types?: ValueShield): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
     const store = getRoomPlane().call()
-    const participant = await this.admitParticipant(store, normalized)
+    const participant = await this.admitParticipant(store, normalized, this.checks.forJoin(types))
     if (participant === null) await store.run('write', () => this.replica.catchUpMembers(store))
     return participant
   }
 
   /** Null for a join with `unique: 'reject'` whose identity is taken. */
-  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
-    const meta = await this.checks.meta(options.meta)
-    return this.admitChecked(store, { ...options, meta })
+  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions, checks = this.checks) {
+    const meta = await checks.meta(options.meta)
+    return this.admitChecked(store, { ...options, meta, checks })
   }
 
-  private async admitChecked(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
+  private async admitChecked(store: RoomStore, options: CheckedJoin): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
     const participant = new ServerLocalParticipant({
       room: this,
+      checks: options.checks,
       participant: { id: admission.id, meta, selfDelivery, identity },
       incomingDemand: this.incomingDemand,
     })
@@ -182,6 +188,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     const id = this.replica.incarnation.inc
     const host = new ServerLocalParticipant({
       room: this,
+      checks: this.checks,
       participant: { id, meta: {}, selfDelivery: true, identity: null },
       incomingDemand: this.incomingDemand,
     })

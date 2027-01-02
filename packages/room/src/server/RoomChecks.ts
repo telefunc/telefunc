@@ -1,9 +1,9 @@
 export { RoomChecks }
 
 import { isShieldValidationError, type ValueShield } from 'telefunc'
-import { assertSchema, checkSchema, handleCallbackBug, isPromise, mapMaybePromise } from 'telefunc/__internal'
+import { checkSchema, handleCallbackBug, isPromise, mapMaybePromise } from 'telefunc/__internal'
 import { freezeMeta } from '../shared/freezeMeta.js'
-import { assertKnownOptions, isRecord, ownMetadata } from '../shared/arguments.js'
+import { isRecord, ownDelivered, ownMetadata } from '../shared/arguments.js'
 import type { ParticipantMeta, PresenceState, RoomSchema } from '../types.js'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -13,15 +13,12 @@ assertIsNotBrowser()
 class RoomChecks {
   constructor(
     readonly schema: RoomSchema = {},
-    public types?: ValueShield,
+    readonly types?: ValueShield,
   ) {}
 
-  static from(schema: RoomSchema | undefined): RoomChecks {
-    if (schema === undefined) return new RoomChecks()
-    assertUsage(isRecord(schema), 'Room options.schema should be an object')
-    assertKnownOptions(schema, ['message', 'presence', 'meta'], 'Room schema')
-    for (const [name, field] of Object.entries(schema)) assertSchema(field, `Room schema.${name}`)
-    return new RoomChecks({ ...schema })
+  forJoin(types?: ValueShield): RoomChecks {
+    if (this.types || !types) return this
+    return new RoomChecks(this.schema, types)
   }
 
   message(value: unknown): unknown {
@@ -54,9 +51,9 @@ class RoomChecks {
           assertUsage(false, 'Room schema.presence must validate synchronously')
         }
         assertUsage(isRecord(parsed), 'Room schema.presence should return an object')
-        state = ownMetadata(parsed)
+        state = ownDelivered(parsed)
       }
-      return freezeMeta(this.checkTypes('presence', state))
+      return this.checkTypes('presence', state)
     } catch (error) {
       if (isShieldValidationError(error)) return undefined
       throw error

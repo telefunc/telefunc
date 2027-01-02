@@ -1,6 +1,7 @@
 export { ServerLocalParticipant }
 
-import { CHECKED_BY_TYPES, type CheckedByTypes, handleCallbackBug } from 'telefunc/__internal'
+import { handleCallbackBug } from 'telefunc/__internal'
+import { freezeMeta } from '../shared/freezeMeta.js'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
@@ -19,7 +20,7 @@ import { ParticipantBase } from '../shared/ParticipantBase.js'
 import { RoomParticipantStub } from './RoomParticipantStub.js'
 import type { StubEndpoint } from './pageRequests.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import { RoomChecks } from './RoomChecks.js'
+import type { RoomChecks } from './RoomChecks.js'
 import type { Sender, PresenceState } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
 assertIsNotBrowser()
@@ -31,6 +32,7 @@ type MetaMirror = { accepted(update: MemberMetaUpdate): void; rewound(): void }
 type ServerLocalParticipantOptions = {
   /** Where its acts go, and the room it lists the other participants by. */
   room: RoomHandle
+  checks: RoomChecks
   participant: ParticipantSeed
   /** Holds who receives the participant's tracks, once for the whole room. */
   incomingDemand: RoomDemand
@@ -38,7 +40,7 @@ type ServerLocalParticipantOptions = {
 
 /** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its
  *  acts go to its room's writes. */
-class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements CheckedByTypes {
+class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   readonly [SERVER_PARTICIPANT_BRAND] = true
   readonly checks: RoomChecks
   private metaMirror: MetaMirror | null = null
@@ -48,14 +50,10 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements Chec
 
   private readonly incomingDemand: RoomDemand
 
-  constructor({ room, participant, incomingDemand }: ServerLocalParticipantOptions) {
+  constructor({ room, checks, participant, incomingDemand }: ServerLocalParticipantOptions) {
     super({ participant, rewinds: room.model.metaRewinds, link: room })
     this.incomingDemand = incomingDemand
-    this.checks = new RoomChecks(room.checks.schema, room.checks.types)
-  }
-
-  get [CHECKED_BY_TYPES]() {
-    return this.checks
+    this.checks = checks
   }
 
   static isServerLocalParticipant(value: unknown): value is ServerLocalParticipant {
@@ -81,7 +79,7 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements Chec
   protected override writePresence(state: PresenceState | null): void {
     if (state === null) return super.writePresence(null)
     const checked = this.checks.presence(state)
-    if (checked !== undefined) super.writePresence(checked)
+    if (checked !== undefined) super.writePresence(freezeMeta(checked))
   }
 
   /** The exchange sends it at its tick, and the client holding it hears it too. */

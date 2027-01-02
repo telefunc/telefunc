@@ -31,9 +31,8 @@ class HostRun {
 
   constructor(owner: RoomHandle, app: RunHost) {
     this.app = app
-    this.room = owner.replica.handle(this.claim)
+    this.room = owner.replica.handle({ checks: owner.checks, claim: this.claim })
     this.handle = ServerRoom.handleOf(this.room)
-    this.handle.checks = owner.checks
     this.host = this.handle.holdHost()
   }
 
