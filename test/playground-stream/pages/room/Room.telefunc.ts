@@ -141,7 +141,7 @@ export {
 }
 
 import { Buffer } from 'node:buffer'
-import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug } from 'telefunc'
+import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug, shield } from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
 import { Room, type LocalParticipant } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
@@ -297,7 +297,8 @@ async function onCreateTypedRoom(roomId: string) {
 
 /** A ban ends the call. Other refusals leave the room open. */
 async function onOpenGuardedRoom(roomId: string) {
-  const room = present(await Room.get(roomId), 'the room')
+  const schema = { message: shield.type.string }
+  const room = present(await Room.get(roomId, { schema }), 'the room')
   Room.allow(room, {
     join: (member) => {
       if (member.meta.name === 'Banned') throw Abort(`blocked join of ${member.meta.name}`)

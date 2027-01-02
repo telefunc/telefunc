@@ -1,7 +1,7 @@
 export { Room }
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
-import { abort, close, withContext } from 'telefunc/client'
+import { abort, close, ShieldValidationError, withContext } from 'telefunc/client'
 import { endOf } from '../endOf'
 import { keepReachable } from '../keepReachable'
 import {
@@ -715,6 +715,11 @@ function Room() {
         const inbox: unknown[] = []
         peer.listen((data) => inbox.push(data))
 
+        // @ts-expect-error The schema requires a string.
+        const issues = await me.publish(42).catch((err: unknown) => {
+          if (err instanceof ShieldValidationError) return err.issues.length
+          throw err
+        })
         const publishError = await refusalOf(me.publish('forbidden'))
         const trackError = await refusalOf(me.publish('forbidden', { track: 'cursor' }))
         const sendError = await refusalOf(me.send(peer.id, 'forbidden'))
@@ -746,6 +751,7 @@ function Room() {
             result: {
               joinError,
               joinMetaError,
+              issues,
               publishError,
               trackError,
               sendError,

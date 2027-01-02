@@ -65,6 +65,7 @@ type BinaryResult = {
 }
 
 type GuardResult = {
+  issues: number
   joinError: string | null
   joinMetaError: string | null
   publishError: string | null
@@ -254,6 +255,7 @@ function testRoomGuard() {
     'guard',
     'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
+      expect(result.issues).toBe(1)
       expect(result.joinError).toBe('blocked join of Banned')
       expect(result.leaveCause).toBe('Abort("blocked join of Banned")')
       const { joinMetaError, publishError, trackError, sendError, metaError } = result
