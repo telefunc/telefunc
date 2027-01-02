@@ -21,7 +21,7 @@ const redirects = {
   '/how-it-works': '/why-telefunc#how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless#which-one-to-choose',
-  '/event-based': '/best-practices',
+  '/event-based': '/best-practices#naming-convention',
   '/abort-vs-error': '/Abort',
   '/form-validation': '/validation#a-form-with-several-fields',
   '/multiple-clients': '/createClient#several-servers',

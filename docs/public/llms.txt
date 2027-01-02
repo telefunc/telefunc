@@ -14,7 +14,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 ## Live data and collaboration
 
 - /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
-- /room — chat, public chat, who is online, cursors, Room.allow() with Zod, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
+- /room — chat, public chat, who is online, cursors, Room.allow(), Room.getOrCreate() with a Zod schema, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
 - /room-host — multiplayer game loop, bots, Room.host(), failover
 - /yjs — collaborative editing, TipTap, carets, doc.awareness(), Doc.open(), persistence, edit permissions
 - /channel — two-way messages between one page and the server, acknowledgements, bytes, connection status
@@ -26,7 +26,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /stream — AI tokens, async generators, import progress callbacks, returned functions, promises, ReadableStream
 - /transport — proxy or CDN buffering an AI answer, sse-inline, SSE, WebSocket, allowedOrigins
 - /file-upload — File, Blob, large uploads, multiple files, progress bar
-- /file-download — invoice PDF, streamed video from S3, save to disk, progress, cancel, several files
+- /file-download — a generated invoice, streamed video from S3, save to disk, progress, cancel, several files
 
 ## Setup
 
@@ -46,8 +46,8 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /permissions — authorization, ownership checks
 - /validation — form validation, Zod, show input errors
 - /shield — TypeScript argument checks, Standard Schema, Zod, Valibot, ArkType, field errors, shield.type
-- /error-handling — return or throw, NetworkError, ShieldValidationError, server errors
-- /errors — every error class and code: Abort, NetworkError, ChannelOverflowError, BackendError, RoomError
+- /error-handling — return or throw, NetworkError, server errors
+- /errors — every error class and code: Abort, NetworkError, ShieldValidationError, ChannelOverflowError, BackendError, RoomError
 - /Abort — refuse a call, HTTP 403, abortValue
 - /onAbort — global login redirect
 - /onBug — Sentry, server error reporting

@@ -21,7 +21,7 @@ If you use them, update Node.js to 22.12, Vite to 8, Next.js to 16.5 and React t
 | `config.httpHeaders` | `config.headers` |
 | `onTelefunctionRemoteCallError()` | `onAbort()` |
 | `err.isAbort` | `err instanceof Abort` |
-| `err.isConnectionError` | `err instanceof NetworkError` |
+| `err.isConnectionError` | `err instanceof NetworkError && !err.isChannel` |
 | `declare module 'telefunc'` | `declare global` |
 | `provideTelefuncContext(context)` | <Link href="/migration/provideTelefuncContext">`provideTelefuncContext(context, fn)`</Link> |
 | `maxPendingBytes`, `bufferLimit` | `maxChannelMemory` |
@@ -50,4 +50,4 @@ export const onTodoTextUpdate = shield(t.number, t.string, async (id, text) => {
 }) // [!code ++]
 ```
 
-With the Vite or Next.js plugin, Telefunc checks the argument types in `.telefunc.ts` files. Move <Link href="/validation#your-own-rules">your own rules</Link> into the function and remove `shield()`.
+With the Vite or Next.js plugin, Telefunc checks the argument types in `.telefunc.ts` files. Give each argument its type, such as `text: string`, move <Link href="/validation#your-own-rules">your own rules</Link> into the function, and remove `shield()`.

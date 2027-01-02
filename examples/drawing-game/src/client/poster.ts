@@ -13,7 +13,7 @@ const FONT = "'Gabarito Variable', sans-serif"
 const SCORE = { font: `600 26px ${FONT}`, avatar: 44, height: 56 }
 const DARK = '#17171c'
 
-/** One image with who won and every drawing of the game, on the winner's color. */
+/** One image with who won and the game's last drawings, on the winner's color. */
 async function drawPoster(pictures: Picture[], ranking: Player[]): Promise<Blob> {
   const columns = Math.min(3, Math.max(2, pictures.length))
   const rows = Math.ceil(pictures.length / columns)

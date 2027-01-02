@@ -146,8 +146,8 @@ type AfterJoinHook<P extends ParticipantMeta = ParticipantMeta> = (
   info: { joinedAt: number },
 ) => void | Promise<void>
 
-/** What `Room.allow()` takes: what a page may do in the room it is returned, a boolean or a function per action.
- *  Only `true` allows the action. An action left out is refused.
+/** What `Room.allow()` takes: what a page may do in the room it is returned, each action `true` or a function that
+ *  returns `true` for what it allows. An action left out is refused.
  *  Throwing `Abort(reason)` in a rule closes everything the telefunction returned to that page. */
 type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = {
   /** `room.join()` */
@@ -178,11 +178,11 @@ type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, keyof RoomGetOptions>
 type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
 interface RoomSetup extends RoomGetOptions {
-  /** Milliseconds until close if no visible participant ever joined and no page has the room open.
-   *  `Infinity` keeps it open. Default: `roomConfig.emptyTimeout` from `@telefunc/room`. */
+  /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
+   *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
-  /** Milliseconds until close once no visible participant remains and no page has the room open.
-   *  `Infinity` keeps it open. Default: `roomConfig.departureTimeout` from `@telefunc/room`. */
+  /** Milliseconds an unheld room a member had joined stays before it closes; `Infinity`
+   *  never. Default: `roomConfig.departureTimeout` from `@telefunc/room`. */
   departureTimeout?: number
 }
 

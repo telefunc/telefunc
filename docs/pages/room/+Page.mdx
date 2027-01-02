@@ -354,7 +354,7 @@ onUnmount(() => close(chat))
 
 `me.leave()` leaves the room and keeps showing it. On your server, `Room.close(roomId)` closes it for everyone.
 
-A room closes by itself once no page has it open: after 20 seconds, or after 5 minutes if nobody had joined. To keep it until you close it:
+Once nobody is in the room and no page has it open, it closes after 20 seconds, or after 5 minutes if nobody had joined. To keep it until you close it:
 
 ```ts ts-only
 // Chat.telefunc.ts
