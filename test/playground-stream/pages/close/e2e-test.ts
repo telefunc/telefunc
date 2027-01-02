@@ -360,7 +360,7 @@ function testClose(lane: LaneView) {
       expect(state.closePassedFnOnClose_contextOnClose).toBe('not-fired')
     }
 
-    // Close the result — closes both response-side and request-side channels
+    // The telefunction returned nothing, so the call is all the page can close
     await page.click('#test-close-passed-fn-close-now')
     await autoRetry(async () => {
       const result = await getResult('#close-result')

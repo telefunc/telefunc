@@ -21,6 +21,7 @@ import { EventEmitter } from 'node:events'
 import { BroadcastChannel, Channel, getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { sleep } from '../../sleep'
+import { keepReachable } from '../keepReachable'
 
 async function* onServerClose() {
   const { close, signal } = getContext()
@@ -217,10 +218,11 @@ async function onClosePassedFnOnClose(callback: () => void) {
   cleanupState.closePassedFnOnClose_callbackCalled = 'false'
   callback()
   cleanupState.closePassedFnOnClose_callbackCalled = 'true'
+  const release = keepReachable(callback)
   getContext().onClose(() => {
+    release()
     cleanupState.closePassedFnOnClose_contextOnClose = 'fired'
   })
-  return { callback }
 }
 
 /**
