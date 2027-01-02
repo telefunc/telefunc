@@ -336,7 +336,12 @@ class AttachExchange {
       const record = this.channels.get(ix)
       if (!record) continue
       this.sendQueue.release(record)
-      record.channel._onConnectionLost(new NetworkError('Channel not acknowledged by server after reconnect', true))
+      record.channel._onConnectionLost(
+        new NetworkError(
+          "Channel closed: the server the page is connected to doesn't have the channel. Either the server restarted, the page was disconnected for longer than config.channel.reconnectTimeout, or the page reached another server than the one that opened the channel (several servers need sticky sessions, see https://telefunc.com/stream/scale#sticky-sessions). Call the telefunction again to get a new channel.",
+          true,
+        ),
+      )
     }
   }
 
