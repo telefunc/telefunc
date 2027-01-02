@@ -54,9 +54,10 @@ async function readBinaryCall(call: CallRequest): Promise<CallBody> {
   const { requestContext, clientGone, serverConfig } = call
   const upload = new UploadBodyReader(bodyOf(call), clientGone)
   // A page can miss its answer while it still uploads: what the call didn't read is read off
-  requestContext.onClose(() => {
-    requestContext.uploadOver = upload.discardRest()
-  })
+  requestContext.discardUpload = () => {
+    requestContext.uploadOver ??= upload.discardRest()
+  }
+  requestContext.onClose(requestContext.discardUpload)
   return {
     metadata: await readMetadata(upload, serverConfig.maxPayloadSize),
     registerFile: (index, size) => upload.registerFile(index, size),
