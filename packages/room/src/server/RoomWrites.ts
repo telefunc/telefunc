@@ -160,11 +160,11 @@ class RoomWrites {
   publishAsRoom(
     checks: RoomChecks,
     data: unknown,
-    send: (id: string, message: unknown) => Promise<RoomSendReceipt>,
+    send: (id: string, message: unknown, room: RoomIncarnation) => Promise<RoomSendReceipt>,
   ): Promise<RoomSendReceipt> {
     return this.inCallOrder({ key: 'room' }, async (sent) => {
       const message = await checks.message(data)
-      const publishing = send(this.incarnation.id, message)
+      const publishing = send(this.incarnation.id, message, this.incarnation)
       sent()
       return publishing
     })

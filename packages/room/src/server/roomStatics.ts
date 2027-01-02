@@ -383,10 +383,10 @@ async function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendRec
   return sendRoomData(id, data)
 }
 
-async function sendRoomData(id: string, data: unknown): Promise<RoomSendReceipt> {
+async function sendRoomData(id: string, data: unknown, room?: RoomIncarnation): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   const store = getRoomPlane().call()
-  const step = () => requireRoom(store, id)
+  const step = async () => room ?? requireRoom(store, id)
   const send = async ({ inc }: RoomIncarnation) => {
     const target = { roomId: id, inc, lane: SEMANTIC_LANE }
     const commit = acceptedOrThrow(id, await commitLane(store, target, record))
