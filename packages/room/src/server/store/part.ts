@@ -24,7 +24,6 @@ export {
 
 import type { CellExpectation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { getRoomPlane } from '../../backend/plane.js'
 import type { HostHolder, PartRecord } from '../../shared/protocol.js'
 import { fieldsOf, partRecordOf } from '../../shared/readers.js'
 import { PART_ANSWER_MS, PART_CLOSING_MS } from '../common/constants.js'
@@ -252,41 +251,34 @@ async function savePart(store: RoomStore, room: RoomIncarnationId, name: string)
   if (record?.refused !== undefined) throw refusedError(name, record.refused)
 }
 
-/** Whether the part's host saved what this server handed in, which opened the part after `closes` closes. False where
- *  nobody says so: another server took over, the part closed, or no answer came. Throws where the host can't save. */
+/** False when the edits need to be handed to another host. */
 async function confirmSave(
   store: RoomStore,
   room: RoomIncarnationId,
   name: string,
   closes: number | null,
+  claim: string,
 ): Promise<boolean> {
   const until = Date.now() + PART_ANSWER_MS
-  const here = getRoomPlane().signs?.server
   const { value, commit } = await runOperation(store, room, ASK_PART, { name })
-  let askedClaim = value?.holder?.claim
   // A request already in progress may predate what was handed in. Any later one covers it.
   let needed = value?.turn ?? 0
   if (commit === undefined) needed++
   let record = value
   while (record && Date.now() < until) {
     const { holder, closing, refused, saved } = record
-    if (saved && saved.claim === askedClaim && saved.turn >= needed) return true
-    askedClaim ??= holder?.claim
-    if (holder && holder.claim !== askedClaim) {
-      // Another server took over, and may lack what was handed in
-      if (here === undefined || holder.server !== here) return false
-      askedClaim = holder.claim
-    }
+    if (saved && saved.claim === claim && saved.turn >= needed) return true
+    if (closing === undefined && closes !== null && record.closes > closes) break
+    if (holder?.claim !== claim) return false
     if (refused !== undefined) throw refusedError(name, refused)
-    if (closing === undefined && closes !== null && record.closes > closes) return false
-    if (holder && closing === undefined && !record.asked) {
+    if (closing === undefined && !record.asked) {
       record = (await runOperation(store, room, ASK_PART, { name })).value
       continue
     }
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
     record = (await readPart(store, room, name)).record
   }
-  return false
+  throw new Error(`The host didn't confirm that it saved "${name}"`)
 }
 
 function refusedError(name: string, refused: string): Error {

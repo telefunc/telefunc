@@ -75,7 +75,11 @@ class ServerDoc {
     await copy.handIn()
     if (!copy.storage) return
     try {
-      await copy.servers.requestSave()
+      if (await copy.servers.requestSave()) return
+      if (held.isClosed) throw new Error('[@telefunc/yjs] The doc closed with edits unconfirmed')
+      // The last page may have left too, so we need the copy the app still holds.
+      home.edits = 'pending'
+      await ServerDoc.saveBeforeLeave(held)
     } catch (error) {
       // No later call can save the edits of a doc that closed.
       if (held.isClosed && home.edits === 'included' && error instanceof Error) home.edits = error
