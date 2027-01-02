@@ -12,12 +12,15 @@ const telefuncFile = '/pages/file-upload/FileUpload.telefunc.ts'
 const encoder = new TextEncoder()
 
 /** A binary call to `name` with one File of `size` bytes. */
-function binaryCall(name: string, size: number): Uint8Array<ArrayBuffer> {
+function binaryCall(name: string, size: number, ...args: string[]): Uint8Array<ArrayBuffer> {
   const metadata = encoder.encode(
     JSON.stringify({
       file: telefuncFile,
       name,
-      args: [`!TelefuncFile:${JSON.stringify({ index: 0, size, name: 'upload.txt', type: '', lastModified: 0 })}`],
+      args: [
+        `!TelefuncFile:${JSON.stringify({ index: 0, size, name: 'upload.txt', type: '', lastModified: 0 })}`,
+        ...args,
+      ],
     }),
   )
   const body = new Uint8Array(4 + metadata.length + size)
@@ -38,6 +41,7 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
             const req = request(`${getServerUrl()}/_telefunc?wire=9`, {
               method: 'POST',
               agent,
+              signal: AbortSignal.timeout(5000),
               headers: { 'x-telefunc-request': kind, 'content-length': body.byteLength },
             })
             req.on('response', (response) => {
@@ -54,6 +58,16 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
   } finally {
     agent.destroy()
   }
+}
+
+async function checkNextCall(body: Uint8Array) {
+  const [ignored, greeted] = await postOnOneConnection([
+    { kind: 'bin', body },
+    { kind: 'txt', body: encoder.encode(JSON.stringify({ file: telefuncFile, name: 'onGreet', args: [] })) },
+  ])
+  expect(ignored?.text).toContain('ignored')
+  expect(greeted?.text).toContain('hello')
+  expect(greeted?.socket).toBe(ignored?.socket)
 }
 
 /** `cookie` sends a call to the server instance that set it, behind the Docker lanes' sticky load balancer. */
@@ -368,16 +382,16 @@ function testFileUpload(lane: LaneView) {
   })
 
   // On Node's HTTP/1.1 server, which keeps the connection for the next call.
-  if (!inDocker && lane.runtime === 'node')
+  if (!inDocker && lane.runtime === 'node') {
     test('file upload: on an HTTP/1.1 keep-alive connection, a call that leaves its 4 MiB File unread does not hold up the next call', async () => {
-      const [ignored, greeted] = await postOnOneConnection([
-        { kind: 'bin', body: binaryCall('onIgnoreFile', 4 * 1024 * 1024) },
-        { kind: 'txt', body: encoder.encode(JSON.stringify({ file: telefuncFile, name: 'onGreet', args: [] })) },
-      ])
-      expect(ignored!.text).toContain('ignored')
-      expect(greeted!.text).toContain('hello')
-      expect(greeted!.socket).toBe(ignored!.socket)
+      await checkNextCall(binaryCall('onIgnoreFile', 4 * 1024 * 1024))
     })
+
+    test('file upload: a callback beside an unread 4 MiB File does not hold up the next call', async () => {
+      const callback = `!TelefuncFunction:${JSON.stringify({ channelId: crypto.randomUUID() })}`
+      await checkNextCall(binaryCall('onIgnoreFile', 4 * 1024 * 1024, callback))
+    })
+  }
 
   const tooLargeCalls = [
     { button: '#test-too-large', name: 'onGreet()' },

@@ -273,7 +273,7 @@ const onReturnChannelIgnoringFile = async (_file: File) => {
   return channel
 }
 
-const onIgnoreFile = async (_file: File) => 'ignored'
+const onIgnoreFile = async (_file: File, _onProgress?: (percent: number) => void) => 'ignored'
 
 const onGreet = async (name = 'you') => `hello ${name}`
 

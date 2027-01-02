@@ -77,7 +77,7 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
-  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  /** Settles once the rest of the upload is read off, where the answer ended the upload. */
   uploadOver?: Promise<void>
   err?: unknown
 }

@@ -19,7 +19,8 @@ class RequestContext {
   readonly abortSignal: AbortSignal
   /** Response-wide abort source used by returned values and response transports. */
   readonly responseAbort = new ResponseAbortSource(this)
-  /** Settles once the rest of the call's upload is read off: set as the request closes, where the call has an upload. */
+  discardUpload?: () => void
+  /** Settles once the rest of the call's upload is read off. */
   uploadOver: Promise<void> | undefined
   private readonly closeCallbacks: (() => void)[] = []
   private closed = false

@@ -165,6 +165,8 @@ class ResponseValues {
       requestContext.responseAbort.abort()
       return { type: 'text', body: text }
     }
+    // A callback the page passed can keep the call open long after a plain answer.
+    if (this.staged === null && this.inline === null) requestContext.discardUpload?.()
     this.started = true
     for (const staged of this.staged ?? []) this.start(staged)
     if (this.inline === null) return { type: 'text', body: text }
