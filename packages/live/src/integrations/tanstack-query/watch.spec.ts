@@ -290,16 +290,17 @@ describe('watch()', () => {
     stop()
   })
 
-  it('rejects watch() inside another queryFn, in the browser and on the server, before calling the telefunction', async () => {
+  it('fetches the query again when its queryFn calls a watch() function, as the one of a TanStack DB collection does', async () => {
+    client = new QueryClient()
     const { call, values } = telefunction()
-    for (const window of [globalThis, undefined]) {
-      vi.stubGlobal('window', window)
-      client = new QueryClient()
-      const queryFn = async (context: QueryFunctionContext) => ({ count: await watch(call)(context) })
-      await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow()
-      client.clear()
-    }
-    expect(values).toHaveLength(0)
+    const watched = watch(call)
+    const queryFn = async (context: QueryFunctionContext) => ({ count: await watched(context) })
+    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ count: 1 }))
+    at(values, 0).goStale()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ count: 2 }))
+    stop()
   })
 
   it('takes the watch() of a re-render as the queryFn while a persister restores the fetch of the one before', async () => {

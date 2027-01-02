@@ -4,7 +4,6 @@ export {
   isSetByApp,
   isStatic,
   isStored,
-  isWatched,
   ONLY_PAGE,
   pageOf,
   queryOf,
@@ -44,14 +43,6 @@ const WATCH_FN: unique symbol = Symbol.for('@telefunc/live/watchQueryFn')
 
 function isWatchFn(fn: unknown): boolean {
   return typeof fn === 'function' && Object.hasOwn(fn, WATCH_FN)
-}
-
-/** Whether `query` or an observer of it was given a `watch()` function, not one that calls it. A component that only
- *  reads the cache leaves the query without a function (`skipToken`, or no `queryFn`). */
-function isWatched(query: Query): boolean {
-  const { queryFn } = query.options
-  if (typeof queryFn !== 'function' || isWatchFn(queryFn)) return true
-  return query.observers.some(({ options }) => isWatchFn(options.queryFn))
 }
 
 /** The options of an enabled observer of `query` whose `queryFn` is a `watch()` function. */
