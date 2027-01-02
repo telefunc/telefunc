@@ -46,7 +46,7 @@ class Servers implements PartOwner {
   private readonly others = new Set<number>()
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
-  private confirmed = 0
+  private confirmed: { made: number; claim: string } | null = null
   /** The edits made here that wait to go out. */
   private readonly sending = new Set<Promise<void>>()
   /** Resolves with the host's answer. */
@@ -81,7 +81,8 @@ class Servers implements PartOwner {
   /** Whether an edit was made here that the host may lack, or that the host didn't tell the others. */
   get isAhead(): boolean {
     if (this.isHost) return this.sending.size > 0
-    return this.made > this.confirmed
+    if (this.made === 0) return false
+    return this.confirmed?.made !== this.made || this.confirmed.claim !== this.opened.hostClaim
   }
 
   /** The largest edit that the servers can tell each other. */
@@ -136,9 +137,10 @@ class Servers implements PartOwner {
   private async agreeOnce(): Promise<void> {
     while (!this.hasEnded && !this.isHost) {
       const { made } = this
+      const claim = this.opened.hostClaim
       const outcome = await this.askHost()
-      if (outcome === 'answered') {
-        this.confirmed = made
+      if (outcome === 'answered' && claim && claim === this.opened.hostClaim) {
+        this.confirmed = { made, claim }
         if (made === this.made) return
       }
       if (outcome === 'too large') throw new DocTooLargeError()
@@ -174,14 +176,22 @@ class Servers implements PartOwner {
     }
   }
 
-  async requestSave(): Promise<void> {
+  /** False if a different host needs our edits. */
+  async requestSave(): Promise<boolean> {
+    if (this.confirmed === null && !this.isHost) await this.agree()
+    if (this.isHost) {
+      await this.owner.save()
+      return true
+    }
+    const { confirmed } = this
+    if (confirmed === null || (this.hasEnded && this.made > confirmed.made)) return false
+    let isSaved = false
     try {
-      if (this.hasEnded && this.isAhead) throw new Error('[@telefunc/yjs] The doc closed with edits unconfirmed')
-      await this.opened.requestSave()
-    } catch (error) {
-      // The host that received our edits may have left. Check again on retry.
-      this.confirmed = 0
-      throw error
+      isSaved = await this.opened.requestSave(confirmed.claim)
+      return isSaved
+    } finally {
+      // The host that got our edits may be gone at the next try.
+      if (!isSaved) this.confirmed = null
     }
   }
 
