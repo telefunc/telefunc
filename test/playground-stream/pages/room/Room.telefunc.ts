@@ -756,7 +756,9 @@ async function onBackgroundErrors(roomId: string) {
   const unhandled: unknown[] = []
   const onUnhandled = (reason: unknown) => void unhandled.push(reason)
   process.on('unhandledRejection', onUnhandled)
-  const room = await Room.create(roomId)
+  const room = await Room.create<{ score: number }>(roomId, { meta: { score: 0 } })
+  void Room.setMeta(room, { score: NaN })
+  void Room.updateMeta(room, { score: NaN })
   room.onJoin(async () => {
     throw new Error('room-listener-bug: async onJoin')
   })

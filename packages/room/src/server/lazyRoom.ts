@@ -159,6 +159,16 @@ async function list(options?: { prefix?: string }): Promise<RoomInfo[]> {
   return await withStatics((statics) => statics.list(prefix))
 }
 
+async function setMeta(room: RoomOrId, meta: RoomMeta) {
+  const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
+  await withStatics((statics) => statics.setMeta(room, owned))
+}
+
+async function updateMeta(room: RoomOrId, meta: RoomMeta) {
+  const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
+  await withStatics((statics) => statics.updateMeta(room, owned))
+}
+
 async function removeParticipant(room: RoomOrId, target: ParticipantRef & { reason?: unknown }): Promise<void> {
   const ref = ownParticipantRef(target)
   const { reason } = target
@@ -274,14 +284,8 @@ const Room: RoomStatic = {
   getOrCreate,
   join,
   list,
-  setMeta: async (room, meta) => {
-    const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
-    await withStatics((statics) => statics.setMeta(room, owned))
-  },
-  updateMeta: async (room, meta) => {
-    const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
-    await withStatics((statics) => statics.updateMeta(room, owned))
-  },
+  setMeta: (room, meta) => markHandled(setMeta(room, meta)),
+  updateMeta: (room, meta) => markHandled(updateMeta(room, meta)),
   close: async (room) => withStatics((statics) => statics.close(roomIdOf(room))),
   removeParticipant,
   publish,
