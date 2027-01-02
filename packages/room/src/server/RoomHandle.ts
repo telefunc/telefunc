@@ -214,7 +214,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A request of a participant here, which server code made. */
   async request(id: string, req: MemberRequest): Promise<unknown> {
-    return await this.perform({ actor: 'server', id, req, shield: this.checksFor(id) })
+    return await this.perform({ actor: 'server', id, req, checks: this.checksFor(id) })
   }
 
   /** A member's request: from its participant here, from a page that joined through a
@@ -236,7 +236,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
-    return this.writes.publishText({ actor: 'server', from, data, retain, shield: this.checksFor(from) })
+    return this.writes.publishText({ actor: 'server', from, data, retain, checks: this.checksFor(from) })
   }
 
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
@@ -246,8 +246,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     let message: unknown
     if (frame.text) message = decodeFrameMessage(frame)
     else message = frame.payload
-    const shield = this.checksFor(frame.from)
-    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message, shield })
+    const checks = this.checksFor(frame.from)
+    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message, checks })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {

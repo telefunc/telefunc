@@ -64,7 +64,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
-  private readonly shield: RoomChecks
+  private readonly checks: RoomChecks
   private readonly dmReplies = new PendingDmReplies()
   private readonly presenceTick = new Tick(() => this.flushPresence())
   /** Highest client presence `seq` received from the holding page, stamped
@@ -79,7 +79,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   constructor({ room, participant, end, shield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
-    this.shield = participant.checks.withTypes(shield)
+    this.checks = participant.checks.withTypes(shield)
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
@@ -97,7 +97,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
       return roomResult(
-        this.publishFrame({ actor: 'page', shield: this.shield, frame, framed, message: pageFrameMessage(frame) }),
+        this.publishFrame({ actor: 'page', checks: this.checks, frame, framed, message: pageFrameMessage(frame) }),
       )
     })
   }
@@ -138,11 +138,11 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private takePresence(entries: PresenceEntry[], seq: number | undefined): void {
     const { id } = this.participant
     if (this.left || this.room.model.memberHidden(id) !== false) return
-    const { shield } = this
+    const { checks } = this
     for (const [member, presence] of entries) {
       if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
-      const accepted = readPagePresence({ stub: this, id, presence, shield })
+      const accepted = readPagePresence({ stub: this, id, presence, checks })
       if (accepted === undefined) continue
       this.serverOriginatedPresence = false
       this.presenceTick.stop()
@@ -158,13 +158,13 @@ class RoomParticipantStub implements BroadcastEndOwner {
       case 'req-publish':
         this.assertActive()
         const { data, retain } = req
-        return await this.room.writes.publishText({ actor: 'page', shield: this.shield, from: id, data, retain })
+        return await this.room.writes.publishText({ actor: 'page', checks: this.checks, from: id, data, retain })
       case 'req-leave':
-        if (!this.left) await this.room.perform({ actor: 'page', id, req, shield: this.shield })
+        if (!this.left) await this.room.perform({ actor: 'page', id, req, checks: this.checks })
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform({ actor: 'page', id, req, shield: this.shield })
+        return await this.room.perform({ actor: 'page', id, req, checks: this.checks })
     }
   }
 

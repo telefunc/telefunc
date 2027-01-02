@@ -104,14 +104,14 @@ type PagePresence = {
   stub: RoomStub | RoomParticipantStub
   id: string
   presence: string | null
-  shield: RoomChecks
+  checks: RoomChecks
 }
 
-function readPagePresence({ stub, id, presence, shield }: PagePresence): string | null | undefined {
+function readPagePresence({ stub, id, presence, checks }: PagePresence): string | null | undefined {
   if (presence === null) return null
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  const checked = shield.presence(state)
+  const checked = checks.presence(state)
   if (!checked || !stub.allowsPresence(id, checked)) return undefined
   if (checked === state) return presence
   const serialized = stringify(checked)

@@ -81,7 +81,7 @@ type RoomWritesOptions = {
   claim: string | null
 }
 
-type Writer = { actor: Actor; shield: RoomChecks }
+type Writer = { actor: Actor; checks: RoomChecks }
 type TextPublish = Writer & { from: string; data: unknown; retain: boolean | undefined }
 
 /** A binary frame to publish: `frame` is `framed` decoded, and `message` what its rule
@@ -138,13 +138,13 @@ class RoomWrites {
     const rule = pageRule(this.owner, 'meta', member.actor)
     const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
     return this.inCallOrder(turn, async (_, admitted) => {
-      if (rule || member.shield.checksMeta) {
+      if (rule || member.checks.checksMeta) {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
-        const checked = await member.shield.meta(proposed)
+        const checked = await member.checks.meta(proposed)
         // A schema can change keys outside the patch. The member's next write waits for this one.
-        if (member.shield.schema.meta) write = { replace: checked }
+        if (member.checks.schema.meta) write = { replace: checked }
         else if (checked !== proposed) write = declaredOnly(write, checked)
         if (rule) await rule(sender, metaAfter(sender.meta, write))
       }
@@ -177,7 +177,7 @@ class RoomWrites {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         let message = original
         if (input.kind === 'text' || input.frame.text) {
-          message = input.shield.message(original)
+          message = input.checks.message(original)
           if (isPromise(message)) message = await message
         }
         const sender = this.memberSender(from)
@@ -439,7 +439,7 @@ class RoomWrites {
 
 function checkedFrame(input: FramedPublish, message: unknown): Uint8Array {
   if (!input.frame.text) return input.framed
-  if (!input.shield.schema.message && message === input.message) return input.framed
+  if (!input.checks.schema.message && message === input.message) return input.framed
   const { from, track, meta, retain, lossy } = input.frame
   return encodeMessageFrame(from, message, { track: publicTrack(track), meta: meta ?? undefined, retain, lossy })
 }
