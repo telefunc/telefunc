@@ -7,7 +7,7 @@ import { isPromise } from '../../../utils/isPromise.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { formatIssues } from './ShieldRefusal.js'
 import { schemaIssues, type Validated } from './schema/validateArguments.js'
-import { checkArguments, getTelefunctionType, telefunctionShields, type Shield } from './telefunction.js'
+import { checkArguments, getShieldedType, telefunctionShields, type Shield } from './telefunction.js'
 
 // The server passes functions and channels directly, without reviving them from a request.
 const fromServer = { has: () => true }
@@ -23,7 +23,7 @@ function callFromServer(shield: Shield, args: unknown[]) {
   const { handler, schemas } = shield
   let pending: Promise<unknown>
   try {
-    const type = getTelefunctionType(shield)?.getShield('args')
+    const type = getShieldedType(shield)?.getShield('args')
     const validated = checkArguments({ args, schemas, type, isUnchecked: shield.types === false, shielded: fromServer })
     if (!isPromise(validated)) {
       const accepted = getAccepted(validated)

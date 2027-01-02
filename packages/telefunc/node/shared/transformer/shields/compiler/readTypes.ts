@@ -7,6 +7,7 @@ import { assertUsage } from '../../../../../utils/assert.js'
 import { startCompiler, useProgram, type App } from './Compiler.js'
 import { describeProblem } from './describeProblem.js'
 import type { FoundType } from './FoundTypes.js'
+import { readCalls, type Call } from './readCalls.js'
 import { TypeReader } from './TypeReader.js'
 
 type TelefuncFile = {
@@ -16,17 +17,20 @@ type TelefuncFile = {
   addDependencies?: (files: string[]) => void
 }
 
-type TelefuncFileTypes = { types: readonly FoundType[]; telefunctions: Map<string, Ref> }
+type TelefuncFileTypes = { types: readonly FoundType[]; telefunctions: Map<string, Ref>; calls: Call[] }
 
 /** The types of a telefunc file's functions. It throws if the server couldn't check an argument. */
-async function readTypes({ telefuncFile, app, addDependencies }: TelefuncFile): Promise<TelefuncFileTypes> {
+async function readTypes(file: TelefuncFile, source?: string): Promise<TelefuncFileTypes> {
+  const { telefuncFile, app, addDependencies } = file
   const canChange = addDependencies !== undefined
   const read = await useProgram({ telefuncFile, canChange }, app, async (program) => {
     const reader = new TypeReader(program)
     const telefunctions = await readExports(telefuncFile, reader, program.checker)
+    let calls: Call[] = []
+    if (program.hasAddons && source) calls = await readCalls(telefuncFile, source, program, reader)
     const { types, files, problem } = reader.found
     addDependencies?.(await program.files.getDependencies(telefuncFile, files))
-    if (!problem) return { types, telefunctions }
+    if (!problem) return { types, telefunctions, calls }
     // A missing file may be there at the next read.
     program.isStale = true
     return describeProblem(problem, { telefuncFile, root: app.root, program })

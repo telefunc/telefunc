@@ -6,7 +6,7 @@ import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import type { Telefunction } from '../types.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
 import { schemaIssues, validateArguments, type Validated } from './schema/validateArguments.js'
-import { checkArguments, getTelefunctionType, telefunctionShields } from './telefunction.js'
+import { checkArguments, getShieldedType, telefunctionShields } from './telefunction.js'
 import { findShielded } from './types/findShielded.js'
 import type { ValueShield } from './ValueShield.js'
 
@@ -21,7 +21,7 @@ type Call = {
 /** A page's call goes straight to the handler once its arguments have been checked. */
 async function checkCall({ telefunction, args, telefuncId, shields }: Call) {
   const shield = telefunctionShields.get(telefunction) ?? { handler: telefunction }
-  const type = getTelefunctionType(shield)
+  const type = getShieldedType(shield)
   const argumentType = type?.getShield('args')
   if (argumentType && shields.size > 0) {
     for (const [value, part] of findShielded(argumentType, args, shields)) shields.get(value)?.addType(part)

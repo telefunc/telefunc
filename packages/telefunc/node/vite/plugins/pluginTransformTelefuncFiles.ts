@@ -5,7 +5,11 @@ import { WEB_WORKER_ERROR } from '../../../shared/constants.js'
 import { TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
 import { closeCompiler } from '../../shared/transformer/shields/compiler/compilers.js'
-import { transformTelefuncFileServerSide } from '../../shared/transformer/transformTelefuncFileServerSide.js'
+import { getMagicString } from '../../shared/getMagicString.js'
+import {
+  prepareTelefuncFile,
+  transformTelefuncFileServerSide,
+} from '../../shared/transformer/transformTelefuncFileServerSide.js'
 import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { setRootFromVite } from '../../server/serverConfig.js'
@@ -21,9 +25,20 @@ function pluginTransformTelefuncFiles(): Plugin[] {
       transform: {
         order: 'pre',
         filter: { id: TELEFUNC_SCRIPT_RE },
-        handler(code, id, options) {
-          if (options?.ssr) return { meta: { telefuncSource: code } }
-          if (code.includes('import')) return transformTelefuncFileClientSide(code, id, root)
+        async handler(code, id, options) {
+          if (!options?.ssr) {
+            if (code.includes('import')) return transformTelefuncFileClientSide(code, id, root)
+            return
+          }
+          let addDependencies
+          if (this.meta.watchMode) {
+            addDependencies = (files: string[]) => {
+              for (const file of files) this.addWatchFile(file)
+            }
+          }
+          const { magicString, getMagicStringResult } = getMagicString(code, id)
+          const telefunc = await prepareTelefuncFile(magicString, id, { root, isDev, addDependencies })
+          return { ...getMagicStringResult(), meta: { telefunc } }
         },
       },
     },
@@ -50,12 +65,8 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) return transformTelefuncFileClientSide(code, id, root)
-          const source = this.getModuleInfo(id)?.meta.telefuncSource
-          if (!this.meta.watchMode) return transformTelefuncFileServerSide(code, id, { root, isDev, source })
-          const addDependencies = (files: string[]) => {
-            for (const file of files) this.addWatchFile(file)
-          }
-          return transformTelefuncFileServerSide(code, id, { root, isDev, source, addDependencies })
+          const prepared = this.getModuleInfo(id)?.meta.telefunc
+          return transformTelefuncFileServerSide(code, id, { root, isDev, prepared })
         },
       },
       // The end of a build, or of the development server

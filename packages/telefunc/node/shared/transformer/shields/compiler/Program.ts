@@ -22,6 +22,7 @@ type Program = {
   files: AppFiles
   declarations: Declarations
   namedTypes: NamedTypes
+  hasAddons: boolean
   isStale: boolean
 }
 
@@ -97,7 +98,9 @@ class ProgramLoader {
     ])
     const files = new AppFiles(compiled, names, times, this.startedAt, this.options.tsconfig)
     const declarations = new Declarations(compiled)
-    return { snapshot, compiled, checker, files, declarations, namedTypes, isStale: false }
+    // The symbol for receiving checks is exported only by telefunc/__internal.
+    const hasAddons = names.some((file) => file.endsWith('/__internal.d.ts') || file.endsWith('/__internal.ts'))
+    return { snapshot, compiled, checker, files, declarations, namedTypes, hasAddons, isStale: false }
   }
 
   /** The program: the user's files, all telefunc files, our own types, and those of the installed packages. `times` gets

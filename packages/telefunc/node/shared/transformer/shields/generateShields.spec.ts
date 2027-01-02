@@ -50,16 +50,24 @@ for (const [i, example] of examples.entries()) {
   })
 }
 
-it('checks what a page sends to a value of a package, without its undeclared fields', async () => {
+it('checks what a page or the server sends to a value of a package', async () => {
   write(
     'marker.telefunc.ts',
     `import type { TELEFUNC_SHIELDS } from '../node/shared/transformer/shields/compiler/shieldKey.js'
+import { CHECKED_BY_TYPES, type ValueShield } from 'telefunc/__internal'
 type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }
 type Data = { user: User; roles?: Map<string, { name: string }> }
-type Doc = { readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never } }
+class Doc {
+  declare readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never }
+  shield?: ValueShield
+  [CHECKED_BY_TYPES](shield: ValueShield) { this.shield = shield }
+}
+async function open() { return new Doc() }
+export async function onOpen() { return (await open()).shield?.check('data', {}) }
 export async function onCall(doc: Doc) {}`,
   )
-  const { onCall } = await load('marker.telefunc.ts')
+  const { onCall, onOpen } = await load('marker.telefunc.ts')
+  await expect(onOpen()).rejects.toThrow(ShieldValidationError)
   const doc = {}
   const valueShield = new ValueShield(telefuncId)
   await checkCall({ telefunction: onCall, args: [doc], telefuncId, shields: new Map([[doc, valueShield]]) })

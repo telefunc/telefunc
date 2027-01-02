@@ -1,4 +1,4 @@
-export { telefunctionShields, getTelefunctionType, checkArguments }
+export { telefunctionShields, getShieldedType, checkArguments }
 export type { Shield, FileTypes }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -14,11 +14,14 @@ import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
 
 type FileTypes = { json: string; refs: Record<string, Ref> }
-type Shield = {
-  handler: Telefunction
-  schemas?: readonly ShieldArg[]
+type Generated = {
   types?: FileTypes | false
   ref?: Ref
+}
+
+type Shield = Generated & {
+  handler: Telefunction
+  schemas?: readonly ShieldArg[]
 }
 
 // A dev server may load this module several times. Each copy reads the table with its own type classes.
@@ -27,7 +30,7 @@ const { telefunctionShields } = getGlobalObject('shield/telefunction.ts', {
 })
 const tables = new WeakMap<FileTypes, TypeTable>()
 
-function getTelefunctionType({ types, ref }: Shield) {
+function getShieldedType({ types, ref }: Generated) {
   if (!types || ref === undefined || !isShieldEnabled()) return undefined
   return getOrCreate(tables, types, () => new TypeTable(types.json)).getShielded(ref)
 }
