@@ -850,6 +850,7 @@ function testChannel(lane: LaneView) {
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
 
+      expect(state.serverRefused).toBe(true)
       // A1: valid client sends without ack reach the server listener.
       expect(state.shieldClientSendNoAckReceived).to.deep.equal(['hello', 'world'])
 

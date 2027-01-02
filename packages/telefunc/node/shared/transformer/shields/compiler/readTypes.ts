@@ -27,7 +27,7 @@ async function readTypes(file: TelefuncFile, source?: string): Promise<TelefuncF
     const reader = new TypeReader(program)
     const telefunctions = await readExports(telefuncFile, reader, program.checker)
     let calls: Call[] = []
-    if (program.hasAddons && source) calls = await readCalls(telefuncFile, source, program, reader)
+    if (source) calls = await readCalls(telefuncFile, source, program, reader)
     const { types, files, problem } = reader.found
     addDependencies?.(await program.files.getDependencies(telefuncFile, files))
     if (!problem) return { types, telefunctions, calls }

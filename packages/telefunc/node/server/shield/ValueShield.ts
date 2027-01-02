@@ -3,6 +3,7 @@ export type { CheckedByTypes }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
+import { scalars } from './types/scalars.js'
 import { Mismatch } from './types/Mismatch.js'
 import { readValue } from './types/readValue.js'
 import type { ShieldedType } from './types/ShieldedType.js'
@@ -16,6 +17,7 @@ type CheckedByTypes = { readonly [CHECKED_BY_TYPES]?: ValueShield }
 /** Checks what a page or the server sends to a value, by the names declared at `[TELEFUNC_SHIELDS]`. */
 class ValueShield {
   private readonly types: ShieldedType[] = []
+  private returned?: ValueShield
 
   constructor(
     readonly telefuncId: TelefuncId,
@@ -25,6 +27,12 @@ class ValueShield {
   /** A value can be at several places: it accepts what the type of one of them accepts. */
   addType(type: ShieldedType): void {
     if (!this.types.includes(type)) this.types.push(type)
+  }
+
+  /** The return type fills in only what the constructor left open. */
+  attachTo(channel: { _shield?: ValueShield }): void {
+    if (!channel._shield) channel._shield = this
+    else if (channel._shield !== this) channel._shield.returned = this
   }
 
   /** Whether a type says what `name` is. */
@@ -42,7 +50,10 @@ class ValueShield {
   /** As `check()`, but gives `null` if the type is wrong. The log says why. */
   read<T>(name: string, value: T): { value: T } | null {
     const type = this.getType(name)
-    if (!type) return { value }
+    if (!type || type === scalars.any) {
+      if (this.returned) return this.returned.read(name, value)
+      return { value }
+    }
     const result = readValue(type, value)
     if (!(result instanceof Mismatch)) return { value: result }
     const subject = `the \`${name}\` of a value`
@@ -51,6 +62,7 @@ class ValueShield {
   }
 
   getType(name: string): Type | undefined {
+    if (this.types.length <= 1) return this.types[0]?.getShield(name)
     const types = this.types.map((type) => type.getShield(name)).filter((type) => type !== undefined)
     if (types.length < 2) return types[0]
     return new UnionType(() => types)

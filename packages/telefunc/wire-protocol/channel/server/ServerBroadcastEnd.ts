@@ -541,8 +541,7 @@ class ServerBroadcastEnd extends ServerChannel {
     return stringify(answer)
   }
 
-  /** A full buffer or a shield failure answers with the status its page's
-   *  `publish()` rejects with. */
+  /** A full buffer rejects the page's `publish()` with the overflow error. */
   protected override answerFailed(seq: number, err: unknown): void {
     if (err instanceof ChannelOverflowError) {
       return this.sendAckRes(seq, err.message, ACK_STATUS.OVERFLOW)

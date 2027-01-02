@@ -28,11 +28,22 @@ function decorateTelefunction({ telefuncFilePath, appRootDir, types }: TelefuncF
     return telefunction
   }
 
-  decorate.typed = (ref: number, name: string, receiver: object | null | undefined) => {
+  function checkAt(ref: number, name: string) {
     const type = getShieldedType({ types, ref })
-    if (!type || !receiver) return receiver
+    if (!type) return
     const shield = new ValueShield({ telefunctionName: name, telefuncFilePath })
     shield.addType(type)
+    return shield
+  }
+
+  decorate.created = (ref: number, name: string, value: { _shield?: ValueShield }) => {
+    value._shield = checkAt(ref, name)
+    return value
+  }
+
+  decorate.typed = (ref: number, name: string, receiver: object | null | undefined) => {
+    const shield = checkAt(ref, name)
+    if (!shield || !receiver) return receiver
     return Object.create(receiver, { [CHECKED_BY_TYPES]: { value: shield } })
   }
   return decorate

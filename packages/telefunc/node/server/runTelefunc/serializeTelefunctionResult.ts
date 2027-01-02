@@ -190,7 +190,7 @@ class ResponseValues {
       void pumpProducerToChannel(channel, producer, this.run, requestContext.trackPending())
       return
     }
-    channel._shield = this.shieldOf(channel)
+    this.shieldOf(channel).attachTo(channel)
     carryChannel(channel, requestContext)
   }
 

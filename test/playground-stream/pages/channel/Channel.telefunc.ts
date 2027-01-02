@@ -72,7 +72,7 @@ export {
 import { prepareIteratorAck, sendIteratorAck, type IteratorAckOptions } from './iteratorAckProbe'
 import { sendOwnBytes, listenOwnBytesAlone, listenOwnBytesBeside } from './ownBytesProbe'
 
-import { Channel, Abort, Broadcast, BroadcastChannel, NetworkError, config } from 'telefunc'
+import { isShieldValidationError, Channel, Abort, Broadcast, BroadcastChannel, NetworkError, config } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { cutWireSockets } from '../../wire-sockets'
 import { onServerAction, forgetServerAction } from '../../server-actions'
@@ -642,13 +642,20 @@ async function onChannelNoListenerAckClient() {
  *  - No-ack: valid string arrives, invalid is silently dropped server-side (no client error).
  *  - With-ack: valid returns the length; invalid rejects the client's send with a shield error. */
 async function onChannelShieldClient() {
-  const ch = new Channel<(msg: string) => number>()
+  const ch = new Channel<(msg: string) => number, number>()
+  let serverRefused = false
+  try {
+    // @ts-expect-error The server checks its first message before the page gets the channel.
+    void ch.send('wrong')
+  } catch (error) {
+    serverRefused = isShieldValidationError(error)
+  }
   const received: string[] = []
   ch.listen((msg) => {
     received.push(msg)
     return msg.length
   })
-  return { channel: ch.client, getReceived: async () => received }
+  return { channel: ch.client, serverRefused, getReceived: async () => received }
 }
 
 /** Shield validates the client's ack response when the server sends with `{ ack: true }`.

@@ -1,15 +1,15 @@
 export { readCalls }
 export type { Call }
 
-import { SyntaxKind, type Node, type PropertyAccessExpression } from 'typescript/ast'
-import { isCallExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
+import { SyntaxKind, type NewExpression, type Node, type PropertyAccessExpression } from 'typescript/ast'
+import { isCallExpression, isNewExpression, isOptionalChain, isPropertyAccessExpression } from 'typescript/ast/is'
 import type { Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Program } from './Program.js'
 import type { TypeReader } from './TypeReader.js'
 
-type Call = { start: number; end: number; name: string; ref: Ref; optionalDot?: number }
+type Call = { method: 'typed' | 'created'; start: number; end: number; name: string; ref: Ref; optionalDot?: number }
 
 async function readCalls(file: string, code: string, program: Program, reader: TypeReader): Promise<Call[]> {
   const { checker, compiled } = program
@@ -18,20 +18,33 @@ async function readCalls(file: string, code: string, program: Program, reader: T
   if (code.startsWith('\uFEFF')) offset = 1
   // The file on disk may already have changed since the bundler read it.
   if (!module || module.text !== code.slice(offset)) return []
-  const methods: PropertyAccessExpression[] = []
+  const calls: (NewExpression | PropertyAccessExpression)[] = []
   function visit(node: Node): void {
-    if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) methods.push(node.expression)
+    if (isNewExpression(node)) calls.push(node)
+    if (program.hasAddons && isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
+      calls.push(node.expression)
+    }
     node.forEachChild(visit)
   }
   visit(module)
-  if (methods.length === 0) return []
-  const receivers = await checker.getTypeAtLocation(methods.map((method) => method.expression))
-  const found = await Promise.all(receivers.map(readCall))
+  if (calls.length === 0) return []
+  const targets = calls.map((node) => {
+    if (isNewExpression(node)) return node
+    return node.expression
+  })
+  const types = await checker.getTypeAtLocation(targets)
+  const found = await Promise.all(types.map(readCall))
   return found.filter((call) => call !== undefined)
 
-  async function readCall(receiver: Type, index: number) {
-    if (!(await marked(receiver))) return
-    const method = getAt(methods, index)
+  async function readCall(receiver: Type, index: number): Promise<Call | undefined> {
+    const markedType = await marked(receiver)
+    if (!markedType) return
+    const method = getAt(calls, index)
+    if (isNewExpression(method)) {
+      const ref = await reader.found.add(markedType, { position: 'returned', stopsBuild: false, path: [] })
+      const start = method.getStart() + offset
+      return { method: 'created', start, end: method.end + offset, name: method.expression.getText(), ref }
+    }
     const { parent: call, expression, name } = method
     if (expression.kind === SyntaxKind.SuperKeyword) return
     const result = await checker.getAwaitedType(await checker.getTypeAtLocation(call))
@@ -44,7 +57,14 @@ async function readCalls(file: string, code: string, program: Program, reader: T
     if (isOptionalChain(expression) && !method.questionDotToken) {
       optionalDot = getAt(method.getChildren(), 1).getStart() + offset
     }
-    return { start: expression.getStart() + offset, end: expression.end + offset, name: name.text, ref, optionalDot }
+    return {
+      method: 'typed',
+      start: expression.getStart() + offset,
+      end: expression.end + offset,
+      name: name.text,
+      ref,
+      optionalDot,
+    }
   }
 
   async function marked(type: Type) {

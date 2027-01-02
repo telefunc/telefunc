@@ -4,6 +4,7 @@ export type { ClientChannelOptions, LossySend }
 import type { ReceivedFrame } from './pairPublishes.js'
 import type {
   ChannelAck,
+  ChannelShield,
   ClientChannel as ClientChannelType,
   ChannelCloseCallback,
   ChannelCloseOptions,
@@ -76,12 +77,7 @@ type ClientChannelOptions = {
 class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   implements ClientChannelType<ClientToServer, ServerToClient>, MuxChannel, ChannelLifecycleOwner
 {
-  /** @see ChannelShield in ../channel.ts — the server checks with it: `data` what this page sends, `ack` its answers
-   *  to the server's ack requests. */
-  declare readonly [TELEFUNC_SHIELDS]: {
-    data: ChannelData<ClientToServer>
-    ack: ChannelAck<ServerToClient>
-  }
+  declare readonly [TELEFUNC_SHIELDS]: ChannelShield<ClientToServer, ServerToClient>[typeof TELEFUNC_SHIELDS]
   readonly id: string
   readonly ack: boolean
   readonly _maxFrameBytes: number

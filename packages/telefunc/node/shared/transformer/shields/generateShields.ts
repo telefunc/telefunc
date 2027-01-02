@@ -11,8 +11,8 @@ async function generateShields(file: TelefuncFile, code?: MagicString) {
   if (!typescript) return undefined
   const types = await typescript.readTypes(file, code?.original)
   const { entries, telefunctions, calls } = makeTable(types)
-  for (const { start, end, ref, name, optionalDot } of calls) {
-    code?.appendRight(start, `__telefunc.typed(${ref}, ${JSON.stringify(name)}, `)
+  for (const { method, start, end, ref, name, optionalDot } of calls) {
+    code?.appendRight(start, `__telefunc.${method}(${ref}, ${JSON.stringify(name)}, `)
     code?.appendLeft(end, ')')
     if (optionalDot !== undefined) code?.appendLeft(optionalDot, '?')
   }

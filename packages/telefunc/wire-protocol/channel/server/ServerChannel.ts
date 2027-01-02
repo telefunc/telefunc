@@ -33,6 +33,9 @@ import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
+import { checkMessage } from '../../../node/server/shield/checkMessage.js'
+import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
+import type { SchemaFor, ShieldArg } from '../../../node/server/shield/schema/StandardSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
@@ -114,7 +117,7 @@ const UNHELD_MESSAGE_TEXT =
   "Channel closed: its client sent more than the most for one channel, or config.channel.maxMemory, while `listen()` callbacks or a stream's reader work on what it sent; on the client, await each send, or send smaller messages"
 
 /** A `sendAck` awaiting the peer's ACK_RES. */
-type PendingAck<T> = { resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
+type PendingAck<T> = { binary?: boolean; resolve: (result: ChannelAck<T>) => void; reject: (err: Error) => void }
 /** A `send(data, { lossy: true })` to an attached page, text or a copy of its bytes once held;
  *  `bytes` is its frame's, which its path carries, and `held` what it holds while it waits. */
 type LossySend = { data: EntryData; bytes: number; held: number }
@@ -152,7 +155,18 @@ type Attachment =
   | { tag: 'retained'; mux: ChannelMux; replay: ServerReplay }
   | { tag: 'released' }
 
-type ChannelOptions = { ack?: boolean; id?: string }
+// Infer a field map directly from T, and check a function's schema against its message.
+type MessageSchema<T> = (SchemaFor<T> | ShieldArg) & SchemaFor<ChannelData<T>>
+
+type ChannelOptions<In = unknown, Out = unknown> = {
+  ack?: boolean
+  id?: string
+  /** Synchronous schemas for messages in each direction. Both run on the server. */
+  schema?: {
+    fromPage?: MessageSchema<In>
+    fromServer?: MessageSchema<Out>
+  }
+}
 
 type PublishAckReqFrame = Extract<
   ChannelDataFrame,
@@ -163,12 +177,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   implements Channel<ClientToServer, ServerToClient>, ChannelLifecycleOwner, BufferedSender
 {
   readonly [SERVER_CHANNEL_BRAND] = true
-  /** @see ChannelShield in ../channel.ts — `data` checks what the page sends, `ack` the page's answers to this
-   *  channel's ack requests. */
-  declare readonly [TELEFUNC_SHIELDS]: {
-    data: ChannelData<ClientToServer>
-    ack: ChannelAck<ServerToClient>
-  }
+  declare readonly [TELEFUNC_SHIELDS]: ChannelShield<ClientToServer, ServerToClient>[typeof TELEFUNC_SHIELDS]
   readonly id: string
   readonly ack: boolean
 
@@ -249,10 +258,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return new ChannelStreamSource(this, { memory: new MemoryAccount() })
   }
 
-  /** @internal Checks what the page sends: its messages (`data`) and its answers (`ack`), see `ChannelShield`. */
+  /** @internal Checks messages and answers in both directions. */
   _shield: ValueShield | undefined
+  private readonly schema: ChannelOptions['schema']
 
-  constructor({ ack = false, id }: ChannelOptions = {}) {
+  constructor({ ack = false, id, schema }: ChannelOptions = {}) {
+    this.schema = ownSchema(schema, 'Channel', ['fromPage', 'fromServer'])
     // The control-frame cap counts each channel's id at this length (`WIRE_MAX_CTRL_FRAME_BYTES`).
     assertUsage(
       id === undefined || isChannelId(id),
@@ -322,14 +333,14 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     opts?: { ack?: boolean; lossy?: boolean },
   ): void | Promise<unknown> {
     if (this._phase !== 'open') throw this.lifecycle.sendRefusal()
+    if (opts?.lossy) assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
+    const message = checkMessage('server', this._shield, 'serverMessage', data, this.schema?.fromServer)
+    const serialized = stringifyValue(message, 'send')
     if (opts?.lossy) {
-      assertUsage(opts.ack !== true, LOSSY_WITH_ACK_TEXT)
-      const serialized = stringifyValue(data, 'send')
       const bytes = utf8ByteLength(serialized)
       assertFitsPage(bytes)
       return this.sendLossy(TAG.TEXT, serialized, bytes)
     }
-    const serialized = stringifyValue(data, 'send')
     if (passesPage(serialized)) assertFitsPage(utf8ByteLength(serialized))
     const needsAck = opts?.ack ?? this.ack
     if (this.sendAdmission.tag === 'available') {
@@ -582,7 +593,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   ): Promise<ChannelAck<ServerToClient>> {
     return this.lifecycle.trackAck(
       new Promise<ChannelAck<ServerToClient>>((resolve, reject) => {
-        peer.sendSequenced(encodeFrame, data, (seq) => this.pendingAcks.set(seq, { resolve, reject }))
+        const binary = typeof data !== 'string'
+        peer.sendSequenced(encodeFrame, data, (seq) => this.pendingAcks.set(seq, { resolve, reject, binary }))
       }),
     )
   }
@@ -882,8 +894,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     try {
       this.holdWhile(bytes, () => {
         const data = parsePeerText(text) as ChannelData<ClientToServer>
-        // The page waits for no answer that could tell it: the log does.
-        const read = this.readFromPage('data', data)
+        const read = this.readMessage(data)
         if (read) return this.callListeners(this.listeners, read.value)
       })
     } finally {
@@ -896,15 +907,24 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // turn, where the violation still names the wire that sent it.
     const data = parsePeerText(text) as ChannelData<ClientToServer>
     return this.answerHeld(seq, bytes, async () => {
-      // The page's `send()` rejects with a `ShieldValidationError`.
-      const read = this.readFromPage('data', data)
-      if (read) return this.answerAckReq(this.listeners, read.value, seq)
-      return this.sendShieldError(seq)
+      const read = this.readMessage(data, seq)
+      if (!read) return
+      return this.answerRequest(seq, this.listeners.list(), read.value)
     })
   }
 
+  private readMessage(data: ChannelData<ClientToServer>, seq?: number) {
+    try {
+      return { value: checkMessage('page', this._shield, 'data', data, this.schema?.fromPage) }
+    } catch (error) {
+      if (seq === undefined) handleCallbackBug(error)
+      else this.answerFailed(seq, error)
+      return null
+    }
+  }
+
   protected onPeerBinaryAckReqMessage(data: Uint8Array, seq: number, bytes: number): Promise<void> {
-    return this.answerHeld(seq, bytes, () => this.answerAckReq(this.binaryListeners, data, seq))
+    return this.answerHeld(seq, bytes, () => this.answerRequest(seq, this.binaryListeners.list(), data, true))
   }
 
   protected onPeerBinaryMessage(data: Uint8Array, bytes: number): void {
@@ -995,15 +1015,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** Resolves `pending` with the page's answer, unless it's of the wrong type. */
   private settleAck(pending: PendingAck<ServerToClient>, parsed: ChannelAck<ServerToClient>): void {
-    const read = this.readFromPage('ack', parsed)
+    if (pending.binary || !this._shield) return pending.resolve(parsed)
+    const read = this._shield.read('ack', parsed)
     if (read) pending.resolve(read.value)
     else pending.reject(new ShieldRefusal())
-  }
-
-  /** `null` if it's of the wrong type. */
-  private readFromPage<T>(name: 'data' | 'ack', value: T): { value: T } | null {
-    if (!this._shield) return { value }
-    return this._shield.read(name, value)
   }
 
   /** @internal Handles disconnection from the current wire. A later RECONCILE may have moved the channel already. */
@@ -1180,7 +1195,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       case TAG.BINARY_ACK_REQ:
         assert(data instanceof Uint8Array)
         peer.sendSequenced(encode.binaryAckReq, data, (seq) => {
-          if (callback) this.pendingAcks.set(seq, callback)
+          if (callback) this.pendingAcks.set(seq, { ...callback, binary: true })
         })
         break
     }
@@ -1283,21 +1298,18 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendAckRes(seq, JSON.stringify(issues), ACK_STATUS.SHIELD_ERROR)
   }
 
-  private async answerAckReq<T>(listeners: Listeners<(data: T) => unknown>, data: T, seq: number): Promise<void> {
-    if (listeners.size === 0) return this.sendAckRes(seq, 'No listener registered for ack request', ACK_STATUS.ERROR)
-    return this.answerRequest(seq, listeners.list(), data)
-  }
-
   /** Answers request `seq` with the answer of the one listener that
    *  returned one, or with its failure. */
   protected async answerRequest<T>(
     seq: number,
     listeners: readonly ListenerRegistration<(data: T) => unknown>[],
     data: T,
+    binary = false,
   ): Promise<void> {
+    if (listeners.length === 0) return this.sendAckRes(seq, 'No listener registered for ack request', ACK_STATUS.ERROR)
     let answer: string | null
     try {
-      answer = await listenerAnswer(listeners, data, (value) => this.serializeAnswer(value))
+      answer = await listenerAnswer(listeners, data, (value) => this.serializeAnswer(value, binary))
     } catch (err) {
       return this.answerFailed(seq, err)
     }
@@ -1307,9 +1319,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendAckRes(seq, answer)
   }
 
-  /** A listener's answer, as its page reads it: bytes in it are refused,
-   *  which JSON would turn into an object. */
-  protected serializeAnswer(answer: unknown): string {
+  protected serializeAnswer(answer: unknown, binary: boolean): string {
+    if (!binary) answer = checkMessage('server', this._shield, 'serverAck', answer)
     return stringifyValue(answer, 'answer')
   }
 
@@ -1445,17 +1456,17 @@ type Channel<ClientToServer = unknown, ServerToClient = unknown, TDefault extend
 // `TDefault` is inferred from `opts.ack` (gives `send()` the right ack-aware return type).
 const Channel = ServerChannel as unknown as {
   new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts?: ChannelOptions & {
+    opts?: ChannelOptions<ClientToServer, ServerToClient> & {
       ack?: false
     },
   ): Channel<ClientToServer, ServerToClient, false>
   new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts: ChannelOptions & {
+    opts: ChannelOptions<ClientToServer, ServerToClient> & {
       ack: true
     },
   ): Channel<ClientToServer, ServerToClient, true>
   new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts?: ChannelOptions,
+    opts?: ChannelOptions<ClientToServer, ServerToClient>,
   ): Channel<ClientToServer, ServerToClient, false>
 }
 

@@ -304,13 +304,15 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   abort(abortValue: unknown, message?: string): void
 }
 
-/** Validates client messages (`data`) and client acknowledgements of server sends (`ack`).
+/** The message and the answer sent by the page (`data`, `ack`) and by the server (`serverMessage`, `serverAck`).
  * https://telefunc.com/channel#typescript
  */
 type ChannelShield<ClientToServer, ServerToClient> = {
   readonly [TELEFUNC_SHIELDS]: {
     data: ChannelData<ClientToServer>
     ack: ChannelAck<ServerToClient>
+    serverMessage: ChannelData<ServerToClient>
+    serverAck: ChannelAck<ClientToServer>
   }
 }
 

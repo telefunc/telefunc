@@ -17,7 +17,7 @@ function makeTable({ types, telefunctions, calls }: TelefuncFileTypes): ShieldTa
   const maker = new TableMaker(types)
   const added = new Map<string, Ref>()
   for (const [name, ref] of telefunctions) added.set(name, maker.add(ref))
-  const checked = calls.filter(({ ref }) => maker.canCheck(ref))
+  const checked = calls.filter((call) => maker.canCheck(call))
   for (const call of checked) call.ref = maker.add(call.ref)
   return { entries: maker.finish(), telefunctions: added, calls: checked }
 }
@@ -32,10 +32,14 @@ class TableMaker {
   }
 
   /** A generic opening has no check of its own. */
-  canCheck(ref: Ref): boolean {
+  canCheck({ method, ref }: Call): boolean {
     if (typeof ref !== 'number') return false
     const entry = this.types[ref]?.definition
-    if (typeof entry !== 'object' || entry.kind !== 'shielded' || entry.value !== 'instance') return false
+    if (typeof entry !== 'object' || entry.kind !== 'shielded') return false
+    if (method === 'created') {
+      if (entry.value !== 'channel') return false
+      if (Object.values(entry.shields).every((part) => part === 'any')) return false
+    } else if (entry.value !== 'instance') return false
     const pending = new Set(Object.values(entry.shields))
     if (pending.size === 0) return false
     for (const child of pending) {
