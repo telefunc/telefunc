@@ -4,6 +4,7 @@ import { assertTelefunction } from './assertTelefunction.js'
 import { registerTelefunction } from './loadTelefuncFilesUsingRegistration.js'
 import { getTelefunctionKey } from '../../../utils/getTelefunctionKey.js'
 import { wrapTelefunction } from '../shield/callFromServer.js'
+import { markHandled } from '../../../utils/markHandled.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { CHECKED_BY_TYPES, ValueShield, type CheckedByTypes } from '../shield/ValueShield.js'
 import { getShieldedType, telefunctionShields, type FileTypes } from '../shield/telefunction.js'
@@ -37,10 +38,10 @@ function decorateTelefunction({ telefuncFilePath, appRootDir, types }: TelefuncF
         shield.addType(type)
         value[CHECKED_BY_TYPES](shield)
       }
-      return value
     }
-    if (isPromise(result)) return result.then(attach)
-    return attach(result)
+    if (isPromise(result)) void markHandled(result.then(attach))
+    else attach(result)
+    return result
   }
   return decorate
 }
