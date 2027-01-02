@@ -23,7 +23,11 @@ function replaceRefs(entry: Entry, replace: Replace): Entry {
       return { ...entry, fields: replaceFields(entry.fields, replace), indexes }
     }
     case 'list': {
-      const list = { ...entry, first: entry.first.map(replace), last: entry.last?.map(replace) }
+      const first = entry.first.map((argument) => {
+        if (typeof argument !== 'object') return replace(argument)
+        return { key: argument.key, fields: replaceFields(argument.fields, replace) }
+      })
+      const list = { ...entry, first, last: entry.last?.map(replace) }
       if (entry.rest !== undefined) list.rest = replace(entry.rest)
       return list
     }

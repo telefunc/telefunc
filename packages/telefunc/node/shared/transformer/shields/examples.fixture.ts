@@ -52,6 +52,7 @@ export function onCall<K extends keyof User, T extends User>(key: K, value: User
     accepted: ["'name', 'a', 'name', { id: 1, name: 'a' }"],
     refused: [
       "'other', 1, 'id', { id: 1, name: 'a' }",
+      "'id', 'a', 'id', { id: 1, name: 'a' }",
       "'id', {}, 'id', { id: 1, name: 'a' }",
       "'id', 1, 'other', { id: 1, name: 'a' }",
       "'id', 1, 'id', { id: 1 }",
