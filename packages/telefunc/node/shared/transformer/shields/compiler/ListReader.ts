@@ -1,7 +1,7 @@
 export { ListReader }
 
 import { ElementFlags, IndexKind, type TupleTypeReference, type Type } from 'typescript/async'
-import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
+import type { Argument, Entry } from '../../../../server/shield/types/TypeTable.js'
 import { inside, type At, type FoundTypes } from './FoundTypes.js'
 import type { Program } from './Program.js'
 
@@ -13,7 +13,7 @@ class ListReader {
   ) {}
 
   /** For the parameters `(a, b, ...list)`, `first` are the types of `a` and `b`, and `type` is that of `list`. */
-  async read(type: Type, at: At, first: Ref[] = []): Promise<Entry> {
+  async read(type: Type, at: At, first: Argument[] = []): Promise<Entry> {
     if (type.isTupleType()) return this.readTuple(type, at, first)
     const { checker } = this.program
     const [item, head] = await Promise.all([
@@ -29,7 +29,7 @@ class ListReader {
     return { kind: 'list', first: [...first, await this.found.add(headType, inside(at, String(first.length)))], rest }
   }
 
-  private async readTuple(tuple: TupleTypeReference, at: At, first: Ref[]): Promise<Entry> {
+  private async readTuple(tuple: TupleTypeReference, at: At, first: Argument[]): Promise<Entry> {
     const [{ fixedLength, elementFlags }, types] = await Promise.all([
       tuple.getTarget(),
       this.program.checker.getTypeArguments(tuple),

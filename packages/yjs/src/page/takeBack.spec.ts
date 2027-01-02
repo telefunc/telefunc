@@ -304,6 +304,26 @@ test('a page that keeps old versions still has what it deleted', async () => {
   expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
 })
 
+test('the rule and the server both see the waiting edits together', async () => {
+  const server = new PageDoc('room', 'doc')
+  const checked: string[] = []
+  const seen: string[] = []
+  server.onChange(() => seen.push(server.getText('text').toString()))
+  const { channel, toServer } = openConnection(server, 'asked', (after) => {
+    checked.push(after.getText('text').toString())
+    return true
+  })
+  const doc = new PageDoc('room', 'doc')
+  new PageEdits(doc, channel, 'asked')
+  const text = doc.getText('text')
+  text.insert(0, 'sugar')
+  text.delete(0, 5)
+  text.insert(0, 'milk')
+  await Promise.all([toServer.deliver(), toServer.deliver(), toServer.deliver()])
+  expect(checked).toEqual(['milk'])
+  expect(seen).toEqual(checked)
+})
+
 test('an edit of a page that builds on one the server lacks is dropped', async () => {
   const server = new PageDoc('room', 'doc')
   const page = openPage(server)
@@ -342,7 +362,7 @@ function openPage(server: PageDoc, edits: Edits = 'asked') {
   const may = { edit: true }
   const doc = new PageDoc('room', 'doc')
   doc.onError(() => {})
-  const connection = openConnection(server, edits, may)
+  const connection = openConnection(server, edits, () => may.edit)
   const pageEdits = new PageEdits(doc, connection.channel, edits)
   connection.toPage.listen((message) => pageEdits.receive(message))
   return {
@@ -362,7 +382,7 @@ function openPage(server: PageDoc, edits: Edits = 'asked') {
       server = newServer
       this.connection.serverChannel.isClosed = true
       const update = Y.encodeStateAsUpdate(server)
-      this.connection = openConnection(server, edits, may)
+      this.connection = openConnection(server, edits, () => may.edit)
       this.connection.toPage.listen((message) => pageEdits.receive(message))
       const isSynced = pageEdits.reconnect(this.connection.channel, edits, update)
       if (isSynced) Y.applyUpdate(doc, update, this.connection.channel)
@@ -372,7 +392,7 @@ function openPage(server: PageDoc, edits: Edits = 'asked') {
 }
 
 /** The two ends of a channel, and what is on its way in each direction. */
-function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
+function openConnection(server: PageDoc, edits: Edits, mayEdit: (after: Y.Doc) => boolean) {
   const toServer = new Direction()
   const toPage = new Direction()
   const serverChannel = {
@@ -395,7 +415,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
   let applied: unknown
   const ask = ({ after }: { after: Y.Doc }) => {
     proposed = contentOf(after)
-    return may.edit
+    return mayEdit(after)
   }
   const permissions = { applied: { edit: true }, asked: { edit: ask }, refused: {} }
   const noCarets = { onCaret() {}, onWatch() {}, metaOf: () => undefined }

@@ -4,8 +4,10 @@ import type { Check } from './Check.js'
 import { Mismatch } from './Mismatch.js'
 import { CompoundType, type Part, type Type } from './Type.js'
 
+type Item = Type | ((args: unknown[]) => Type | undefined)
+
 /** `rest` is the type of each element between `first` and `last`. */
-type ListTypes = { first: readonly Type[]; rest?: Type; last?: readonly Type[] }
+type ListTypes = { first: readonly Item[]; rest?: Type; last?: readonly Type[] }
 
 /** An array or a tuple */
 class ListType extends CompoundType<ListTypes> {
@@ -19,7 +21,7 @@ class ListType extends CompoundType<ListTypes> {
     if (!this.fits(value)) return new Mismatch(value, this)
     const length = this.getLength(value)
     for (let i = 0; i < length; i++) {
-      const refusal = checkElement(value[i], this.getType(i, length), check)
+      const refusal = checkElement(value[i], this.getType(i, value), check)
       if (refusal) return refusal.at(i)
     }
     return undefined
@@ -27,26 +29,30 @@ class ListType extends CompoundType<ListTypes> {
 
   getParts(value: unknown): Part[] {
     if (!this.fits(value)) return []
-    const length = this.getLength(value)
     const parts: Part[] = []
     for (const [i, element] of value.entries()) {
-      const type = this.getType(i, length)
+      const type = this.getType(i, value)
       if (type) parts.push([type, element])
     }
     return parts
   }
 
-  /** The type of the element at `i` of a list whose `getLength()` is `length` */
-  getType(i: number, length: number): Type | undefined {
-    const { first, rest, last = [] } = this.inner
-    if (i < first.length) return first[i]
-    const lastStart = length - last.length
+  /** The type of the element at `i` can depend on an earlier argument. */
+  getType(i: number, list: unknown[]): Type | undefined {
+    const { first, rest, last } = this.inner
+    if (i < first.length) {
+      const item = first[i]
+      if (typeof item === 'function') return item(list)
+      return item
+    }
+    if (last === undefined || last.length === 0) return rest
+    const lastStart = this.getLength(list) - last.length
     if (i >= lastStart) return last[i - lastStart]
     return rest
   }
 
   /** With the elements that `list` lacks: they count as `undefined`. */
-  getLength(list: unknown[]): number {
+  private getLength(list: unknown[]): number {
     const { first, last = [] } = this.inner
     return Math.max(list.length, first.length + last.length)
   }

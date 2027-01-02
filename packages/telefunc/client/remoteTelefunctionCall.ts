@@ -11,7 +11,7 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { setAbortController } from './abort.js'
 import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
-import { closeCall, setCloseHandlers } from './close.js'
+import { closeCall, setCloseHandlers, type CloseHandler } from './close.js'
 import { addAsyncGeneratorMethods } from '../utils/addAsyncGeneratorMethods.js'
 import { WEB_WORKER_ERROR } from '../shared/constants.js'
 import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
@@ -52,12 +52,13 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
   const options = getPendingContext()
   const abort = new CallAbort(id, options?.signal)
   let result: Promise<unknown>
+  let closeSent: CloseHandler[] = []
   if (abort.signal.aborted) {
     // Aborted before it's made, the call reads none of its arguments.
     result = abort.rejectCall()
   } else {
     try {
-      result = startCall({ id, args, abort, options }, client)
+      ;({ result, closeSent } = startCall({ id, args, abort, options }, client))
     } catch (err) {
       abort.release()
       throw err
@@ -65,19 +66,21 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     if (options?.signal) result = result.finally(() => abort.release())
   }
   setAbortController(result, abort.controller)
-  setCloseHandlers(result, [() => closeCall(result)])
+  setCloseHandlers(result, [() => closeCall(result, closeSent)])
   addAsyncGeneratorMethods(result)
   return result
 }
 
-function startCall(call: Call<unknown[] | string>, client: ClientState | null): Promise<unknown> {
+type StartedCall = { result: Promise<unknown>; closeSent: CloseHandler[] }
+
+function startCall(call: Call<unknown[] | string>, client: ClientState | null): StartedCall {
   const { id, args, abort, options } = call
   if (client?.invoke && options?.telefuncUrl === undefined && typeof args !== 'string') {
     assertUsage(
       !options?.headers,
       'Cannot send HTTP `headers` on an in-process call of a client bound by `new Telefunc({ telefunctions, client })`: pass `withContext()` a `telefuncUrl` to call the server over HTTP.',
     )
-    return client.invoke({ id, args, abort, options })
+    return { result: client.invoke({ id, args, abort, options }), closeSent: [] }
   }
   const callContext = {
     ...id,
@@ -90,12 +93,14 @@ function startCall(call: Call<unknown[] | string>, client: ClientState | null): 
   }
   const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
   const callAgain = callAgainOf(id, client, options, serializedCall)
-  const result = makeHttpRequest({ ...callContext, ...serialized, callAgain })
-  if (!serialized.usesChannels) return result
-  return result.catch((err) => {
-    abort.controller.abort()
-    throw err
-  })
+  let result = makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  if (serialized.usesChannels) {
+    result = result.catch((err) => {
+      abort.controller.abort()
+      throw err
+    })
+  }
+  return { result, closeSent: serialized.requestCloseHandlers }
 }
 
 /** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):

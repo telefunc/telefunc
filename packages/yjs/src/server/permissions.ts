@@ -8,7 +8,7 @@ import { assertUsage } from '../shared/assertUsage.js'
 
 /** Runs on the server: return `true` to allow it. */
 type Rule = () => boolean | Promise<boolean>
-/** As a `Rule`. `after` is the doc with the change, only to read. */
+/** As a `Rule`. `after` is the doc with the changes, only to read. */
 type EditRule = (edit: { after: Y.Doc }) => boolean | Promise<boolean>
 
 /** What a rule answered: the `Abort` it threw ends the call. */
@@ -16,8 +16,8 @@ type Answer = boolean | ReturnType<typeof Abort>
 
 /** What a page may do with the doc it's returned. */
 type DocPermissions = {
-  /** Change the doc. A function runs before each of the page's changes is applied: read in `after` what the doc would
-   *  be with it. A change that isn't allowed is undone on the page. */
+  /** Change the doc. A function runs before the page's changes are applied: read in `after` what the doc would be with
+   *  them. If it refuses, they are undone on the page. */
   edit?: boolean | EditRule
   /** Keep getting the doc's changes. The function runs before changes are sent to the page: the doc closes there once
    *  it refuses. */
