@@ -100,13 +100,8 @@ async function onBinaryBroadcastPair() {
  *  - invalid payload rejects the client's `publish()` with a shield error and is not delivered. */
 async function onBroadcastShieldClient() {
   const room = new BroadcastChannel<{ text: string }>({ key: `shield-test:${crypto.randomUUID()}` })
-  let serverRefused = false
-  try {
-    // @ts-expect-error The server checks its first message before the page gets the channel.
-    await room.publish({ text: 123 })
-  } catch (error) {
-    serverRefused = isShieldValidationError(error)
-  }
+  // @ts-expect-error The server checks its first message before the page gets the channel.
+  const serverRefused = await room.publish({ text: 123 }).then(() => false, isShieldValidationError)
   const received: Array<{ text: string }> = []
   room.subscribe((msg) => {
     received.push(msg)

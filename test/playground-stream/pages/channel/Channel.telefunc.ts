@@ -643,13 +643,8 @@ async function onChannelNoListenerAckClient() {
  *  - With-ack: valid returns the length; invalid rejects the client's send with a shield error. */
 async function onChannelShieldClient() {
   const ch = new Channel<(msg: string) => number, number>()
-  let serverRefused = false
-  try {
-    // @ts-expect-error The server checks its first message before the page gets the channel.
-    void ch.send('wrong')
-  } catch (error) {
-    serverRefused = isShieldValidationError(error)
-  }
+  // @ts-expect-error The server checks its first message before the page gets the channel.
+  const serverRefused = await ch.send('wrong').then(() => false, isShieldValidationError)
   const received: string[] = []
   ch.listen((msg) => {
     received.push(msg)

@@ -34,7 +34,7 @@ import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { checkMessage } from '../../../node/server/shield/checkMessage.js'
+import { checkMessage, rejectValidationError } from '../../../node/server/shield/checkMessage.js'
 import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
@@ -320,6 +320,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       const ret = this.sendData(data, opts) ?? Promise.resolve()
       ret.catch(() => {})
       return ret
+    } catch (error) {
+      return rejectValidationError(error)
     } finally {
       this.selfTime.recordSince(t0)
     }

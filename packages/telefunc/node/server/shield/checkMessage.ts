@@ -1,7 +1,8 @@
-export { checkMessage, checkSyncSchema, throwValidationError }
+export { checkMessage, checkSyncSchema, rejectValidationError, throwValidationError }
 
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { assertUsage } from '../../../utils/assert.js'
+import { markHandled } from '../../../utils/markHandled.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { handleCallbackBug } from '../runTelefunc/validateTelefunctionError.js'
 import type { ShieldArg } from './schema/StandardSchema.js'
@@ -46,5 +47,10 @@ function throwValidationError(sender: 'page' | 'server', error: unknown): never 
   if (sender === 'server' && error instanceof ShieldRefusal) {
     throw new ShieldValidationError(error.message, error.issues)
   }
+  throw error
+}
+
+function rejectValidationError(error: unknown): Promise<never> {
+  if (error instanceof ShieldValidationError) return markHandled(Promise.reject(error))
   throw error
 }

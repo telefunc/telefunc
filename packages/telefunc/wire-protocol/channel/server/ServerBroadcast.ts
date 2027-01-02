@@ -22,7 +22,7 @@ import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '.
 import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
-import { checkMessage } from '../../../node/server/shield/checkMessage.js'
+import { checkMessage, rejectValidationError } from '../../../node/server/shield/checkMessage.js'
 import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
@@ -138,8 +138,12 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   }
 
   publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
-    const checked = checkMessage('server', this._shield, 'data', data, this.message)
-    return this.publishTracked('text', textPayload(stringifyValue(checked, 'publish'), options?.lossy))
+    try {
+      const checked = checkMessage('server', this._shield, 'data', data, this.message)
+      return this.publishTracked('text', textPayload(stringifyValue(checked, 'publish'), options?.lossy))
+    } catch (error) {
+      return rejectValidationError(error)
+    }
   }
 
   /** In effect once its backend delivers what any server publishes to the key. */
