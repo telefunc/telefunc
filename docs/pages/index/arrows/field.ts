@@ -3,7 +3,7 @@ export type { Field, FieldWindow }
 
 import { type Box, getBoxes, getLines, getNear, getRoom, getRow } from './boxes'
 import { type Beam, getBeam, getLook } from './light'
-import { type Logo, createLogo } from './logo'
+import { createLogo } from './logo'
 import { getMark } from './mark'
 import { type Moment, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
@@ -14,7 +14,6 @@ const CELL = 26
 const REACH = 110
 /** The mark goes along with the page, slower than its content. */
 const DRIFT = 0.35
-const RIPPLE_SECONDS = 0.8
 /** The content of the sections. The arrows are in the empty places between them. */
 const BLOCKS = '.tour, .use-cases, .comparison, .features, .stack, .closing'
 /** What is written in these places */
@@ -48,8 +47,9 @@ function createField(): Field {
     const isStill = matchMedia('(prefers-reduced-motion: reduce)')
     const pointer = { x: 0, y: 0, strength: 0 }
     const target = { x: 0, y: 0, strength: 0 }
-    let press: { x: number; y: number; at: number } | undefined
-    let logo: Logo | undefined
+    const logo = createLogo(page)
+    /** Whether the pointer is over the button that turns the logo on */
+    let isHovered = false
     let scale = 1
     let cell = CELL
     let middle = 0
@@ -73,11 +73,11 @@ function createField(): Field {
     const measure = () => {
       contents = [...getBoxes(page, TEXTS, getLines), ...getBoxes(page, BLOCKS, getRow)]
       heroBottom = getBoxes(page, '.hero', getRow)[0].bottom
-      logo = undefined
+      logo.measure()
     }
     const forgetInks = () => {
       inks = new Map()
-      draw(performance.now())
+      draw()
     }
     const getInk = (element: Element) => {
       const ink = inks.get(element) ?? createInk(element, scale)
@@ -85,18 +85,12 @@ function createField(): Field {
       return ink
     }
 
-    const getLight = (x: number, y: number, now: number) => {
+    const getLight = (x: number, y: number) => {
       const near = Math.hypot(x - pointer.x, y - pointer.y) / REACH
-      let light = 0.4 * pointer.strength * Math.exp(-near * near)
-      if (press) {
-        const age = (now - press.at) / RIPPLE_SECONDS / 1000
-        const ring = (Math.hypot(x - press.x, y - press.y) - 320 * age) / 40
-        light = Math.max(light, 0.6 * Math.max(0, 1 - age) * Math.exp(-ring * ring))
-      }
-      return light
+      return 0.4 * pointer.strength * Math.exp(-near * near)
     }
 
-    const drawArrows = ({ box, ink, getPlaces }: Area, now: number) => {
+    const drawArrows = ({ box, ink, getPlaces }: Area) => {
       context.save()
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.beginPath()
@@ -107,7 +101,7 @@ function createField(): Field {
         for (let x = getFirst(middle, box.left, cell); x < box.right + cell; x += cell) {
           const { room, rest, mark, beam } = getPlace(x)
           if (room === 0) continue
-          const light = getLight(x, y, now)
+          const light = getLight(x, y)
           const look = getLook(rest + (ink.lightAlpha - rest) * light, mark, light, beam)
           const alpha = look.alpha * room
           if (alpha < 0.004) continue
@@ -133,9 +127,9 @@ function createField(): Field {
       const getPlaces = (y: number) => (x: number) => {
         return { room: getEdge(x, y), rest: 0.2 * ink.alpha, mark: 0, beam: getBeam(x, y, waves) }
       }
-      drawArrows({ box: gap, ink, getPlaces }, performance.now())
+      drawArrows({ box: gap, ink, getPlaces })
     }
-    const draw = (now: number) => {
+    const draw = () => {
       const { clientWidth, clientHeight } = canvas
       const box = { left: 0, top: 0, right: clientWidth, bottom: clientHeight }
       const ink = getInk(canvas)
@@ -148,14 +142,14 @@ function createField(): Field {
         return (x: number) => {
           const room = getRoom(x, y - top, near)
           // Behind the headline, the arrows are seen only in the light.
-          if (y - top < heroBottom) return { room, rest: 0, mark: 0, beam: logo?.getBeam(x, y - top) ?? STILL }
+          if (y - top < heroBottom) return { room, rest: 0, mark: 0, beam: logo.getBeam(x, y - top) }
           const mark = getMark(x - shift, y, clientWidth, clientHeight)
           return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark, beam: STILL }
         }
       }
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.clearRect(0, 0, clientWidth, clientHeight)
-      drawArrows({ box, ink, getPlaces }, now)
+      drawArrows({ box, ink, getPlaces })
       for (const picture of pictures) {
         picture.screens = getScreens(picture.element)
         picture.isResting = false
@@ -169,11 +163,10 @@ function createField(): Field {
       pointer.x += (target.x - pointer.x) * 0.12
       pointer.y += (target.y - pointer.y) * 0.12
       pointer.strength += (target.strength - pointer.strength) * 0.08
-      if (press && now - press.at > 1000 * RIPPLE_SECONDS) press = undefined
-      const isLogoMoving = logo?.move(now)
-      draw(now)
+      const isLogoMoving = logo.move(now)
+      draw()
       const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
-      if (press || isLogoMoving || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
+      if (isLogoMoving || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
     }
     const wake = () => {
       frame ||= requestAnimationFrame(loop)
@@ -185,19 +178,15 @@ function createField(): Field {
       Object.assign(target, { x: clientX, y: clientY, strength: 1 })
       wake()
     }
-    const pressPointer = ({ clientX, clientY }: PointerEvent) => {
-      if (isStill.matches) return
-      press = { x: clientX, y: clientY, at: performance.now() }
-      wake()
-    }
     const turnLogo = ({ type, target, relatedTarget }: PointerEvent | FocusEvent) => {
       if (isStill.matches || !(target instanceof Element)) return
-      const hero = target.closest('.hero')
       const button = target.closest('.action')
       // From one part of the button to another
-      if (!hero || !button || (relatedTarget instanceof Node && button.contains(relatedTarget))) return
-      logo ??= createLogo(hero, page)
-      logo.turn(type === 'pointerover' || type === 'focusin')
+      if (!button || (relatedTarget instanceof Node && button.contains(relatedTarget))) return
+      if (type === 'pointerover') isHovered = true
+      if (type === 'pointerout') isHovered = false
+      // A click focuses it too, without `:focus-visible`.
+      logo.turn(isHovered || button.matches(':focus-visible'))
       wake()
     }
     const hidePointer = () => {
@@ -209,7 +198,6 @@ function createField(): Field {
     const options = { signal: events.signal, passive: true }
     addEventListener('scroll', wake, options)
     addEventListener('pointermove', movePointer, options)
-    addEventListener('pointerdown', pressPointer, options)
     for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout'] as const) {
       addEventListener(type, turnLogo, options)
     }

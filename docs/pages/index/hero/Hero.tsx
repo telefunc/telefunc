@@ -12,7 +12,7 @@ function Hero() {
       </a>
       <h1>Realtime Functions.</h1>
       <p>Defined on the server, live on every screen.</p>
-      <a className="action" href="/start">
+      <a className="action" href="/start" draggable={false}>
         <span>
           Get started
           <svg viewBox="0 0 18 14" aria-hidden="true">

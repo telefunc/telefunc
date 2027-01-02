@@ -2,10 +2,13 @@ export { createLogo }
 export type { Logo }
 
 import { smooth } from '../time'
+import { getBoxes } from './boxes'
 import { type Beam, SLOPE } from './light'
 
 /** The logo's three heads on each side of the headline. They light up one after the other, away from the button. */
 type Logo = {
+  /** Finds its place again, when the page has another size */
+  measure(): void
   turn(isOn: boolean): void
   /** Goes on by one frame. Returns whether there is more to come. */
   move(now: number): boolean
@@ -22,15 +25,21 @@ const NEXT = 0.073
 /** How far its arms stay behind its tip */
 const ARMS = 1.15 * SLOPE
 
-function createLogo(hero: Element, page: Element): Logo {
-  const { left, top, width, height } = hero.getBoundingClientRect()
-  const [x, y] = [left + width / 2, top - page.getBoundingClientRect().top + height / 2]
+function createLogo(page: Element): Logo {
+  let middle = { x: 0, y: 0 }
+  let height = 0
   const lights = HEADS.map(() => 0)
   let isOn = false
   let since = 0
 
   return {
+    measure() {
+      const [{ left, top, right, bottom }] = getBoxes(page, '.hero', (hero) => [hero.getBoundingClientRect()])
+      middle = { x: (left + right) / 2, y: (top + bottom) / 2 }
+      height = bottom - top
+    },
     turn(on) {
+      if (on === isOn) return
       isOn = on
       since = performance.now()
     },
@@ -42,9 +51,9 @@ function createLogo(hero: Element, page: Element): Logo {
       return lights.some((light) => Math.abs(light - Number(isOn)) > 0.01)
     },
     getBeam(arrowX, arrowY) {
-      const way = Math.sign(arrowX - x) || 1
-      const high = Math.abs(arrowY - y)
-      const place = Math.abs(arrowX - x) + ARMS * high
+      const way = Math.sign(arrowX - middle.x) || 1
+      const high = Math.abs(arrowY - middle.y)
+      const place = Math.abs(arrowX - middle.x) + ARMS * high
       // The arms fade out before they reach the hero's edges.
       const end = 1 - smooth(0.34, 0.94, high / (height / 2))
       let strength = 0

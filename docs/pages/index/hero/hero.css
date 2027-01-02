@@ -193,8 +193,7 @@
     transform: translateX(9px);
   }
 }
-/* A click leaves it focused: it stays down till the next page is there */
-.action:is(:active, :focus:not(:focus-visible)) span {
+.action:active span {
   transform: translateY(3px);
   transition-duration: 80ms;
 }
