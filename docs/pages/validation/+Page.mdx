@@ -1,7 +1,7 @@
 import { Link } from '@gemstack/docpress'
 import { Checks } from '../../components/Checks/Checks'
 
-The browser can send anything. Telefunc checks it against your TypeScript types, so you don't write any checks for them:
+Every value that arrives at your server is checked against your TypeScript types, automatically:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -29,15 +29,15 @@ await onNewTodo(42)
 
 - It works for all your types, such as `{ title: string; tags?: string[] }`, and leaves out what they don't declare.
 - It also checks what the page sends to <Link href="/stream#returned-functions">functions you return</Link>, <Link href="/channel#typescript">channels</Link> and <Link href="/room#schema">rooms</Link>.
-- It also checks the calls that your server makes itself.
+- It also checks the calls that your server makes itself, and runs in development and in production.
 
 </Checks>
 
-Only values of type `any` and `unknown` go unchecked. In JavaScript, or without the plugin, use <Link href="#shield">`shield()`</Link>.
+> It comes with the Vite and the Next.js plugin. In JavaScript, or without a plugin, use <Link href="#shield">`shield()`</Link>.
 
 ## Your own rules
 
-An empty text is still a `string`. Check it in your function, and return what the user should do. TypeScript knows the type of what you return, but not of what you throw:
+Check them in your function, and return the message for the user:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -95,11 +95,11 @@ if (res?.errors) showErrors(res.errors)
 // { email: ['Enter a valid email address.'] }
 ```
 
-To show the messages while people type, use the same schema on the page too. Keep the check in your telefunction, because anyone can call it without your form.
+To show the messages while people type, use the same schema on the page too.
 
 ## In JavaScript, or without the plugin{#shield}
 
-Your types can't be read there, so say what each argument is with <Link href="/shield">`shield()`</Link>:
+Say what each argument is with <Link href="/shield">`shield()`</Link>:
 
 ```js
 // TodoList.telefunc.js

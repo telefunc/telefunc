@@ -72,7 +72,7 @@ volume.subscribe((value) => showVolume(value))
 slider.oninput = () => volume.next(slider.valueAsNumber) // On every page, and on your server
 ```
 
-Every page that gets the `Subject` can send on it. For a page that only listens, return `volume.asObservable()`.
+For a page that only listens, return `volume.asObservable()`.
 
 > A `Subject` lives on one server. For people across several servers, use a <Link href="/room">room</Link>, and for a text they edit together, a <Link href="/yjs">shared document</Link>.
 

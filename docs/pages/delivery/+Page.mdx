@@ -15,17 +15,17 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 ## A page goes offline{#reconnection}
 
-If it's away longer than a minute, or missed more than your server can hold, its channels close with an <Link href="/errors#channels">error</Link>. Call the telefunction again to open new ones.
+It reconnects by itself and gets what it missed.
+
+> After a minute offline, its channels close with an <Link href="/errors#channels">error</Link>. Call the telefunction again to open new ones.
 
 ## Your server restarts
 
-Its channels, rooms and documents close on the page with a `NetworkError`. Call the telefunction again. With Postgres, Redis or Cloudflare, the room is still there.
-
-Live queries come back by themselves.
+Live queries come back by themselves. Channels, rooms and documents close on the page with a `NetworkError`, and you call the telefunction again. With Postgres, Redis or Cloudflare, the room is still there.
 
 ## Your server loses Postgres or Redis
 
-It catches up when they're back, within <Link href="/broadcast-config">limits you can set</Link>. If it can't, its rooms and broadcasts close on the page with a `NetworkError`: call the telefunction again. For `Broadcast.subscribe()` on your server, use <Link href="/broadcast-config#know-when-messages-were-missed">`onDeliveryLost`</Link>.
+Rooms and broadcasts wait for it, and catch up when it's back. You can <Link href="/broadcast-config">set for how long</Link>.
 
 ## Did it arrive?
 
@@ -38,9 +38,7 @@ await me.publish({ text: 'Hello!' })
 const answer = await channel.send(move, { ack: true })
 ```
 
-If one of them throws, the message may have arrived anyway. So sending it again can deliver it twice.
-
-> Must a message never count twice, such as an order? Give it an ID and skip the ones you've seen. Postgres can repeat a message if it crashes before confirming it.
+> If one of them throws, send the message again. For something that must count once, such as an order, give it an ID and skip the IDs you've seen.
 
 ## Someone joins later
 
@@ -48,7 +46,7 @@ They get what you send from then on. For the last message, publish it with <Link
 
 ## Lossy messages
 
-With `lossy: true`, whoever falls behind skips to the newest message. A dropped connection can skip that one too, so send the final value without it.
+With `lossy: true`, whoever falls behind skips to the newest message. Send the final value without it, and everyone gets it.
 
 ## See also
 

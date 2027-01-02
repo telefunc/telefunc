@@ -38,6 +38,8 @@ What the page can do with `const video = await onDownloadVideo()`, once per down
 | `bytes()`, `arrayBuffer()`, `text()` | All the bytes in memory as a `Uint8Array`, an `ArrayBuffer` or a string |
 | `slice(start?, end?, type?)` | A `Blob` for part of the download |
 
+> For large files, use `stream()`, `saveToOpfs()` or `saveToDisk({ mode: 'opfs' })`: memory stays constant, whatever the file size.
+
 ## `saveToDisk({ mode })`
 
 By default, the browser opens a save dialog if it supports one, and uses `'memory'` otherwise.

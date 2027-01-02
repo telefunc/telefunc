@@ -31,6 +31,4 @@ config.channel.reconnectTimeout = 120_000
 
 > Specify memory in bytes or use a string such as `'64m'` or `'1g'`. Choose <Link href="/transport#channel-transport">which to try first</Link> in the browser.
 
-When the channel's buffer fills up, `send()` can wait for space. If you send again while it waits, the second send fails and the channel stays open.
-
 See <Link href="/errors#channels">channel errors</Link> and <Link href="/broadcast-config">limits between servers</Link>.

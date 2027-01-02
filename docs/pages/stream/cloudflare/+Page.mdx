@@ -87,6 +87,8 @@ npx cf deploy --durable-objects-code-update-mode immediate
 
 For Worker types such as `Env`, add `.cloudflare/types` to `include` in your `tsconfig.json`.
 
+> Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. If Cloudflare answers with error 1102, your app needs Workers Paid.
+
 ## Vike
 
 {/* TODO: @cloudflare/vite-plugin 2 once https://github.com/vikejs/vike/pull/3910 is released */}
@@ -166,7 +168,7 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 ## Rooms and broadcasts
 
 - Call <Link href="/room#send-from-the-server">`Room.publish()`</Link> or <Link href="/broadcast">`Broadcast.publish()`</Link> anywhere in your Worker, including a cron trigger or queue consumer.
-- Listen on the server in a telefunction or a channel handler. The subscription ends if Cloudflare evicts the Durable Object that holds it.
+- Listen on the server in a telefunction or a channel handler.
 
 ## Live queries
 
@@ -238,10 +240,6 @@ Each region then has 4, and Telefunc spreads the people over them. Cloudflare [b
 ### Per-region scale
 
 With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North America gets three. Include `locationFallback` (by default `weur`) in the map: it takes the people from all other regions.
-
-## Workers Free
-
-Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per HTTP request. If your Worker exceeds the limit, Cloudflare stops it and returns error 1102.
 
 ## See also
 

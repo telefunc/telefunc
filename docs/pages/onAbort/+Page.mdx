@@ -17,7 +17,7 @@ onAbort((err) => {
 
 `abortValue` is what you passed to `throw Abort('signed-out')` on the server.
 
-If the page cancels a pending call, `onAbort()` gets `undefined` as the `abortValue`. Other errors don't trigger the hook. See <Link href="/error-handling" />.
+If the page cancels a pending call, the `abortValue` is `undefined`. For other errors, see <Link href="/error-handling" />.
 
 > The hook runs in browsers and React Native. The call still rejects, so you can also catch the error where you made the call.
 

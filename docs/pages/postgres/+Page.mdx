@@ -25,7 +25,7 @@ npm install @telefunc/postgres postgres
 
 ## Connect to Postgres{#use-postgres-js}
 
-Connect every server to the same Postgres database (14 or later). Use its direct address, not a transaction pooler such as Supabase's port 6543 or Neon's `-pooler` address.
+Connect every server to the same Postgres database (14 or later):
 
 :::Choice{#pg}
 ```ts
@@ -55,6 +55,8 @@ installPostgres(sql)
 ```
 :::
 
+> Use the database's direct address, and not the one of a transaction pooler, such as Supabase's port 6543 or Neon's `-pooler` address.
+
 Then turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
 
 On first use, Telefunc creates the `telefunc` schema. Leave it out of your app's migrations.
@@ -65,13 +67,9 @@ Each server uses up to five connections more.
 
 ## When Postgres is away{#errors}
 
-Room calls and broadcasts wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for Postgres to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves, within <Link href="/broadcast-config">limits you can set</Link>.
+Room calls and broadcasts wait until it's back, and your servers catch up by themselves. You can <Link href="/broadcast-config">set for how long</Link>. After that, the calls throw a <Link href="/errors#backenderror">`BackendError`</Link>.
 
-If Postgres crashes, they can't catch up, and you can lose the last 0.6 seconds of room changes ([with its default settings](https://www.postgresql.org/docs/current/wal-async-commit.html)). Your app's own data is safe.
-
-## Limitations
-
-A message can be up to 28 MiB. For larger files, send a link.
+> A message can be up to 28 MiB. For larger files, send a link.
 
 ## See also
 

@@ -117,7 +117,7 @@ const me = await room.join({ identity: user.id, meta: { name: user.name } })
 return { room, me, history }
 ```
 
-A message can be in the history and arrive live too. Keep them by ID, and each one shows once:
+Keep the messages by ID, and each one shows once:
 
 ```ts
 // Chat.ts
@@ -138,7 +138,7 @@ sendButton.onclick = async () => {
 
 ## Decide what people can do{#control-who-can-join-and-post}
 
-A page can do only what `Room.allow()` says. Allow an action with `true`, or check each one:
+`Room.allow()` says what a page can do. Allow an action with `true`, or check each one:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -152,11 +152,9 @@ Room.allow(room, {
 })
 ```
 
-What you leave out is refused. Here, a page can't write past `onSendMessage()`, because `publish` is missing, and can't change its name, because `meta` is missing. Your server needs no permission.
+A page can do what you allow, and nothing else. Your server can do everything.
 
-A function runs for each message. So load what it needs before, and use the `user` from your telefunction, because `getContext()` isn't available in it.
-
-`false` refuses only this message. `throw Abort('banned')` closes <Link href="/Abort#close-everything">everything</Link> that the telefunction returned to the page.
+The function runs for each message, so load what it needs before, as with `friends` here. Return `false` to refuse the message, or `throw Abort('banned')` to close <Link href="/Abort#close-everything">everything</Link> that the telefunction returned to the page.
 
 <Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `meta`.</Warning>
 
@@ -259,7 +257,7 @@ onPersonClick(async (person) => {
 })
 ```
 
-If nobody answers within a minute, `send()` throws a <Link href="/errors#roomerror">`RoomError`</Link>.
+> If nobody answers within a minute, `send()` throws a <Link href="/errors#roomerror">`RoomError`</Link>.
 
 ## Send from the server
 
@@ -276,7 +274,7 @@ await Room.send(roomId, { identity: winnerId }, { text: 'You won!' })
 
 The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`.
 
-For what only your server may send, such as live prices, return the room without joining it. The page can listen, and can't write.
+For live prices and other news from your server, return the room without joining it, and the page listens.
 
 ## Remove someone
 
@@ -325,7 +323,7 @@ room.subscribe(({ text }) => showCaption(text), { track: 'captions' })
 
 ## When the connection is lost{#reconnect}
 
-The room reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> or a server restart, it closes with a `NetworkError`. Call your telefunction again:
+The room reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> offline or a server restart, call your telefunction again:
 
 ```ts
 // Chat.ts
@@ -354,7 +352,7 @@ onUnmount(() => close(chat))
 
 `me.leave()` leaves the room and keeps showing it. On your server, `Room.close(roomId)` closes it for everyone.
 
-Once nobody is in the room and no page has it open, it closes after 20 seconds, or after 5 minutes if nobody had joined. To keep it until you close it:
+An empty room closes by itself after a while. To keep it until you close it:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -368,7 +366,7 @@ const room = await Room.getOrCreate(roomId, {
 
 ## Several servers{#run-on-multiple-servers}
 
-Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. Cloudflare Workers need neither.
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.
 
 ## Voice and video{#frames}
 
@@ -389,6 +387,8 @@ room.subscribeBinary((frame, { from, meta }) => {
 }, { track: 'camera' })
 ```
 
-Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. If decoding needs every frame since the keyframe, number the frames in `meta` and wait for the next keyframe after a gap. `me.demand` tells you whether someone is watching the track.
+Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. `me.demand` tells you whether someone is watching the track.
+
+> If your codec needs every frame since the keyframe, number the frames in `meta` and wait for the next keyframe after a gap.
 
 See also <Link href="/room-methods">all methods of a room</Link> and <RepoLink path="/examples/room" />.

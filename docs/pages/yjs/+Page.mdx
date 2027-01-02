@@ -71,7 +71,7 @@ When the editor goes away, call `editor.destroy()`, and <Link href="/close">`clo
 
 ## Save the document
 
-Without `load` and `save`, the document is gone once everyone has left:
+Pass `load` and `save`, and the document is there the next time:
 
 ```ts
 // Editor.telefunc.ts
@@ -89,7 +89,7 @@ Your server saves the whole document about two seconds after an edit and when th
 
 The server calls `load` when it opens the document and before each save. Read the latest bytes from your primary database.
 
-> `load` and `save` belong to the document, not to whoever opened it. Use the `docId` in them, never the `user`.
+> `load` and `save` work for everyone in the document, so use the `docId` in them and not the `user`.
 
 ## Show who's writing{#show-whos-writing}
 
@@ -173,7 +173,7 @@ Where you change someone's access, close what they have open:
 await Broadcast.publish(`access:${docId}:${userId}`, null)
 ```
 
-The page's `doc.onClose()` gets an <Link href="/Abort">`Abort`</Link>. Without `edit`, a page can only read.
+The page's `doc.onClose()` gets an <Link href="/Abort">`Abort`</Link>. For someone who only reads, leave out `edit`.
 
 ### Check what people write{#moderate}
 
@@ -189,7 +189,7 @@ Doc.allow(doc, {
 })
 ```
 
-If it returns `false`, or an edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes the change:
+If it returns `false`, the page undoes the change:
 
 ```ts
 // Editor.ts
@@ -261,7 +261,7 @@ await Doc.close({ room: `board:${boardId}`, name: `card:${cardId}` })
 await db.cards.delete(cardId)
 ```
 
-To close the board and all its documents, call `await Room.close(room)`. Both calls wait for the last save. If it fails, they throw and leave the document open.
+To close the board and all its documents, call `await Room.close(room)`. Both calls wait for the last save.
 
 ## Restore an older version{#restore}
 
@@ -280,11 +280,11 @@ doc.transact(() => {
 await doc.leave() // Saved
 ```
 
-Don't put the old bytes back into your database. A page that was offline still has the newer text, and would add it again.
+> Restore it through the document, as here, and a page that was offline gets the older version too.
 
 ## When the connection is lost{#reconnect}
 
-The document reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> or a server restart, it closes with a `NetworkError`. Open it again on the same page, and what was written offline is sent:
+The document reconnects by itself, and people keep writing meanwhile. After <Link href="/delivery#reconnection">a minute</Link> offline or a server restart, open it again, and what they wrote is sent:
 
 ```ts
 // Editor.ts
@@ -303,7 +303,7 @@ doc.onClose((err) => {
 
 ## Several servers{#run-on-multiple-servers}
 
-Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. Cloudflare Workers need neither.
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.
 
 ## See also
 

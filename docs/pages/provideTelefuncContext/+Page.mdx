@@ -40,7 +40,7 @@ const todos = await provideTelefuncContext({ user }, () => onLoad())
 ## On Cloudflare and Deno
 
 - **Cloudflare Workers:** calls from the browser get their context from <Link href="/stream/cloudflare#context">`new Telefunc({ context })`</Link>. Use `provideTelefuncContext()` for the calls you make yourself.
-- **Deno:** the middleware above doesn't work there. Pass `context` to `telefunc.serve()`, and wrap each call you make yourself. Call <Link href="/getContext#access">`getContext()`</Link> before the first `await`.
+- **Deno:** pass `context` to `telefunc.serve()`, and wrap each call you make yourself. Call <Link href="/getContext#access">`getContext()`</Link> before the first `await`.
 
 ## See also
 

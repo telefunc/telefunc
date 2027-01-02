@@ -104,9 +104,9 @@ The Vite plugin finds your `.telefunc.ts` files, turns each browser import into 
 
 **Default**: `'1m'{:ts}`
 
-The limit applies to the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>. When a document reopens, all the changes the server is missing count as one edit. If that edit is too large, the page keeps your changes and stays disconnected.
+The limit applies to the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>.
 
-The server refuses oversized calls with HTTP `413` before parsing the arguments. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
+<Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> can be any size. A larger call gets HTTP `413`.
 
 Use a number of bytes or a size such as `'64k'` or `'4m'`. The minimum is `'1k'`. On Bun, set it before you pass `telefunc.websocket` to `Bun.serve()`.
 
@@ -131,7 +131,7 @@ Set `config.shield = false` to disable both. In your server file this turns off 
 
 Your server logs calls from the page with <Link href="/validation">invalid arguments</Link> but omits their values in production.
 
-The messages of your schemas and the names of the fields are logged in production too. If they can hold user input, turn it off there:
+To turn it off in production:
 
 ```ts
 // server.ts

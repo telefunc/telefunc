@@ -7,13 +7,13 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc does all 
 - Turn on <Link href="#sticky-sessions">sticky sessions</Link>, so that a page finds its callbacks, rooms, documents and live queries again when it reconnects.
 - Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so that people on different servers share them. If you already use Postgres, start there. For a high volume of messages, use Redis.
 
-> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, need neither.
+> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, work without both.
 
 ## Sticky sessions
 
 Route each browser's `/_telefunc` requests to the same server so it can reconnect to its channels.
 
-Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above the proxy's upstream idle timeout to avoid 502 responses.
+> Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above the proxy's upstream idle timeout, to avoid 502 responses.
 
 ### Nginx
 
@@ -88,7 +88,7 @@ In the settings of your Application Load Balancer's target group, turn on **Stic
 
 ## Broadcast
 
-If you only need broadcasts, use your own broker with <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Sharing rooms across servers requires Postgres, Redis or Cloudflare.
+For broadcasts alone, you can also use your own broker, with <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>.
 
 ## See also
 

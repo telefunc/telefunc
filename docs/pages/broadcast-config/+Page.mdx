@@ -23,15 +23,11 @@ config.broadcast.reconnectTimeout = 120_000 // Keep up to two minutes of message
 
 </div>
 
-When your server reconnects in time, it receives the messages still available within these limits, in order. Telefunc also sends the messages your server published while disconnected. Messages sent with `lossy: true` can be skipped.
-
-> A Cloudflare Durable Object keeps these messages in memory. A restart clears them.
+When your server is back, it receives what it missed, in order, and sends what it published meanwhile.
 
 ## `onDeliveryLost`{#know-when-messages-were-missed}
 
-If your server can't recover a missed message, the affected room or broadcast channel on that server closes with a `NetworkError`. For a room, `room.onClose()` receives the error.
-
-For `Broadcast.subscribe()`, Telefunc calls `onDeliveryLost({ key, reason })`. The default handler logs the loss.
+If your server was away for longer, refresh what it keeps from `Broadcast.subscribe()`. You get `{ key, reason }`, and by default Telefunc logs it:
 
 ```ts
 // server.ts
@@ -42,7 +38,7 @@ config.broadcast.onDeliveryLost = ({ key }) => refresh(key)
 
 ## Custom transports{#custom-transports}
 
-To use your own broker for <Link href="/broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare to work across servers:
+To use your own broker for <Link href="/broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> use Postgres, Redis or Cloudflare:
 
 ```ts ts-only
 type Receipt = { seq: number; timestamp: number }

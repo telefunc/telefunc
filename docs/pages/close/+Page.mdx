@@ -2,11 +2,19 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-`close(value)` lets pending messages arrive. `abort(call)` stops the call immediately.
+Close what a telefunction returned, as soon as you want.
+
+## When to close{#when-to-close}
+
+<Link href="/stream">Streams</Link> close by themselves when your page stops using them, so you usually don't need to close anything.
+
+> **How does it work?** When your page drops its last reference to a stream, such as a function you returned, the browser's garbage collector clears it. A few seconds later, the stream is closed on your server too.
+
+While your page listens to a stream, it stays open. Close it when your component goes away, as shown below.
 
 ## `close()`{#how-to-close}
 
-Pass the call, its result, or one value from it. For a pending call, `close()` waits for the answer and then closes it.
+Lets pending messages arrive, and then closes. Pass the call, its result, or one value from it. For a pending call, `close()` waits for the answer and then closes it.
 
 ```ts ts-only
 // Chat.ts
@@ -35,7 +43,7 @@ await close(board.doc) // Only the document
 
 ## `abort()`
 
-Pass the call itself. A pending call rejects with an `Abort`. If the answer already arrived, the next read rejects.
+Stops a call immediately. Pass the call itself. A pending call rejects with an `Abort`. If the answer already arrived, the next read rejects.
 
 ```ts ts-only
 // Dashboard.ts

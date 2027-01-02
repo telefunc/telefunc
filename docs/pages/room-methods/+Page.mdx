@@ -29,7 +29,7 @@ On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.a
 | Option | Default | Description |
 |---|---|---|
 | `meta` | `{}` | The room's own data. |
-| `schema` | | `{ message?, meta?, presence? }`: each is a <Link href="/room#schema">schema</Link> for what pages and your server send. Pass it each time you open the room. One for `presence` can't be async. |
+| `schema` | | `{ message?, meta?, presence? }`: each is a <Link href="/room#schema">schema</Link> for what pages and your server send. Pass it each time you open the room. |
 | `departureTimeout` | `20_000` | Time until close once no page has the room open and no visible participant remains (ms). `Infinity` keeps it open. |
 | `emptyTimeout` | `300_000` | The same if no visible participant ever joined (ms). |
 | `tail` | `false` | On `get()` and `getOrCreate()`, holds messages without a track until the page subscribes. |

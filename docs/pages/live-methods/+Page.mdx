@@ -37,7 +37,7 @@ A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, fr
 | `liveKysely(db, pool)` | `@telefunc/live/kysely/postgres` |
 | `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
 
-Each adds `.live()` to reads, including raw SQL, except raw SQL in Drizzle with `better-sqlite3`, `bun:sqlite` or `node:sqlite`.
+Each adds `.live()` to reads, raw SQL too.
 
 All take an optional last argument `{ name?, transport? }`. Use distinct names for databases that share table names. The default transport is <Link href="/broadcast-config">Broadcast's</Link>.
 

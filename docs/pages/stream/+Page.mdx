@@ -70,6 +70,8 @@ const url = await onCreateReport((percent) => showProgress(percent))
 showLink(url)
 ```
 
+> The callback closes by itself when your server stops using it. See <Link href="/close" />.
+
 ### Return a function{#returned-functions}
 
 It runs on your server when the page calls it. Here, a player checks an answer without seeing the solution:
@@ -166,11 +168,13 @@ To send and receive files, see <Link href="/file-upload" /> and <Link href="/fil
 
 </Checks>
 
-Telefunc Stream is in beta, so an update can change its API.
+> Telefunc Stream is in beta: an update can change its API.
 
 ## Stop and clean up{#cleanup}
 
-Call `close()` when your component goes away, as with `close(answer)` above. Then, or when the visitor leaves, `signal` aborts and <Link href="/onClose">`onClose()`</Link> runs on your server. To stop from either side, see <Link href="/close" />.
+A stream closes by itself when the page stops using it, or when the visitor leaves. On your server, `signal` then aborts and <Link href="/onClose">`onClose()`</Link> runs, to release what you opened.
+
+> While your page reads a stream or listens to it, it stays open. Call `close()` when your component goes away, as with `close(answer)` above. See <Link href="/close" />.
 
 ## Errors{#error-handling}
 

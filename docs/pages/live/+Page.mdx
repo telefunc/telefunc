@@ -101,11 +101,11 @@ addButton.onclick = () => onNewTodo(input.value)
 
 Call <Link href="/close">`close(todos)`</Link> when your component goes away.
 
-## Which writes update the screen{#limitations}
+## Which writes update the screen
 
-Telefunc runs `onLoad()` again after a write that may change its result. So only read in it.
+Every write through your wrapped database, from any telefunction, job or server. Telefunc runs `onLoad()` again when its result may have changed.
 
-Writes from elsewhere, such as `psql` or another app, don't update the screen.
+> What you change elsewhere, for example with `psql`, shows up the next time a page loads the list.
 
 ## With TanStack Query{#tanstack-query}
 
@@ -199,7 +199,7 @@ export async function onLoadSidebar() {
 
 ## Several servers{#multiple-servers}
 
-Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. <Link href="/stream/cloudflare#live-queries">Cloudflare Workers</Link> need neither.
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On <Link href="/stream/cloudflare#live-queries">Cloudflare Workers</Link>, it works out of the box.
 
 See <Link href="/live-methods">all methods of a live query</Link>.
 

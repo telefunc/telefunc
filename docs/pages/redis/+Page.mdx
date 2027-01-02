@@ -39,7 +39,7 @@ Give your app its own prefix for keys and channels (default `tf:`):
 installRedis(redis, { prefix: 'my-app:' })
 ```
 
-> Use Telefunc's `prefix` without a `{` character. Leave ioredis's `keyPrefix` unset because it only applies to keys.
+> Set it here, and not with the `keyPrefix` of ioredis.
 
 ## Redis Cluster
 
@@ -81,14 +81,9 @@ Connect with `redis://telefunc:your-password@localhost:6379` and pass the same p
 
 ## When Redis is away{#errors}
 
-Room calls and broadcasts wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for Redis to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves, within <Link href="/broadcast-config">limits you can set</Link>.
+Room calls and broadcasts wait until it's back, and your servers catch up by themselves. You can <Link href="/broadcast-config">set for how long</Link>. After that, the calls throw a <Link href="/errors#backenderror">`BackendError`</Link>.
 
-If Redis restarts without persistence, it loses its rooms, and `room.onClose()` runs.
-
-## Limitations
-
-- A message over 28 MiB raises `ChannelOverflowError`. For larger files, send a link.
-- Redis [replicates asynchronously](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/), so a failover can lose a write the old primary acknowledged.
+> A message can be up to 28 MiB. For larger files, send a link.
 
 ## See also
 

@@ -25,7 +25,7 @@ export function getSignedInUser() {
 
 You can call `getContext()` in a telefunction and its helpers, even after `await` on Node.js, Bun and Cloudflare Workers.
 
-It throws outside a telefunction or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. For a listener or a function you return, read the context in the telefunction and keep what you need in a variable.
+For a listener or a function you return, read the context in the telefunction and keep what you need in a variable. For code outside a telefunction, there is <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
 > On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
@@ -37,8 +37,6 @@ It throws outside a telefunction or <Link href="/provideTelefuncContext">`provid
 | <Link href="/onClose#context-signal">`signal`</Link> | An `AbortSignal` that aborts at the same moment |
 | <Link href="#close">`close()`</Link> | Closes everything this call returned |
 | <Link href="#abort">`abort(value?)`</Link> | Stops the call immediately and sends the reason to the page |
-
-For a <Link href="/provideTelefuncContext#for-one-call">direct call on your server</Link>, these methods do nothing and `signal` never aborts.
 
 ## `close()`
 
