@@ -11,7 +11,7 @@ On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.a
 | Method | Description |
 |---|---|
 | `Room.create(id, options?)` | Creates a room. Throws if it exists. |
-| `Room.get(id, { tail? }?)` | The open room, or `null`. |
+| `Room.get(id, { schema?, tail? }?)` | The open room, or `null`. |
 | `Room.getOrCreate(id, options?)` | The open room, or a new one. |
 | `Room.allow(room, permissions)` | Sets <Link href="#room-allow-permissions">what the page may do</Link>. Call it once, before you return the room. |
 | `Room.join(room, options?)` | <Link href="#join-options">`room.join()`</Link> without getting the room first. A page that you return only the participant to can listen, reply and leave. |
@@ -29,6 +29,7 @@ On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.a
 | Option | Default | Description |
 |---|---|---|
 | `meta` | `{}` | The room's own data. |
+| `schema` | | `{ message?, meta?, presence? }`: each is a <Link href="/room#schema">schema</Link> for what pages and your server send. Pass it each time you open the room. One for `presence` can't be async. |
 | `departureTimeout` | `20_000` | Time until close once no page has the room open and no visible participant remains (ms). `Infinity` keeps it open. |
 | `emptyTimeout` | `300_000` | The same if no visible participant ever joined (ms). |
 | `tail` | `false` | On `get()` and `getOrCreate()`, holds messages without a track until the page subscribes. |
