@@ -3,9 +3,6 @@ export type {
   RoomInfo,
   RoomOptions,
   RoomSchema,
-  CheckedRoom,
-  MetaInput,
-  MessageInput,
   RoomMeta,
   RoomGetOptions,
   GetOrCreateOptions,
@@ -43,13 +40,7 @@ export type {
 }
 
 import type { ChannelPublishInfo } from 'telefunc/client'
-import {
-  type InferInput,
-  type InferOutput,
-  type ShieldArg,
-  type StandardSchemaV1,
-  type TELEFUNC_SHIELDS,
-} from 'telefunc/__internal'
+import type { ShieldArg, StandardSchemaV1, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
@@ -186,7 +177,7 @@ type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
 type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 
 type SchemaFields = Exclude<ShieldArg, StandardSchemaV1>
-type SchemaFor<T> = StandardSchemaV1<unknown, T> | (SchemaFields & { [K in keyof T]: SchemaFor<T[K]> })
+type SchemaFor<T> = StandardSchemaV1<T, NoInfer<T>> | (SchemaFields & { readonly [K in keyof T]: SchemaFor<T[K]> })
 
 type RoomSchema<P = ParticipantMeta, Pub = unknown, Pres = PresenceState> = {
   message?: SchemaFor<Pub>
@@ -195,38 +186,9 @@ type RoomSchema<P = ParticipantMeta, Pub = unknown, Pres = PresenceState> = {
   meta?: SchemaFor<P>
 }
 
-type MetaInput<I, P> = I extends { meta: infer T } ? RecordInput<T> : P
-type MessageInput<I, Pub> = I extends { message: infer T } ? T : Pub
-type PresenceInput<I, Pres> = I extends { presence: infer T } ? RecordInput<T> : Pres
-type RecordInput<T> = T extends ParticipantMeta ? T : ParticipantMeta
-type Parsed<S, Default> = S extends ShieldArg ? InferOutput<S> : Default
-type CheckedRoom<
-  M extends RoomMeta,
-  P extends ParticipantMeta,
-  Pub,
-  Pres extends PresenceState,
-  S extends RoomSchema,
-> = keyof S extends never
-  ? Room<M, P, Pub, Pres>
-  : Room<
-      M,
-      Parsed<S['meta'], P>,
-      Parsed<S['message'], Pub>,
-      Parsed<S['presence'], Pres>,
-      { [K in keyof S]: InferInput<S[K]> }
-    >
-
-type SchemaOption<S> = {
-  /** Check messages, presence and participant metadata from the page and the server. */
-  schema?: S
-}
-type RoomOptions<M extends RoomMeta = RoomMeta, S extends RoomSchema = RoomSchema> = MetaOption<M> &
-  RoomSetup &
-  SchemaOption<S>
-type GetOrCreateOptions<M extends RoomMeta = RoomMeta, S extends RoomSchema = RoomSchema> = MetaOption<M> &
-  RoomSetup &
-  RoomGetOptions<S>
-interface RoomSetup {
+type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, 'tail'>
+type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
+interface RoomSetup extends RoomGetOptions {
   /** Milliseconds until close if no visible participant ever joined and no page has the room open.
    *  `Infinity` keeps it open. Default: `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
@@ -235,9 +197,11 @@ interface RoomSetup {
   departureTimeout?: number
 }
 
-type RoomGetOptions<S extends RoomSchema = RoomSchema> = SchemaOption<S> & {
+type RoomGetOptions = {
   /** Hold a bounded server-side live tail until the client's first subscription. */
   tail?: boolean
+  /** A meta or presence schema runs on the whole state at each change, so it must accept its result unchanged. */
+  schema?: RoomSchema
 }
 
 /** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
@@ -380,7 +344,6 @@ type Room<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-  I = {},
 > = {
   /** The ID the room was created with. */
   readonly id: string
@@ -394,9 +357,9 @@ type Room<
 
   /** Join the room with your participant `meta`, which may be left out where none of its
    *  keys is required. Returns your own participant handle. */
-  join(options: UniqueJoinOptions<MetaInput<I, P>, 'replace'>): Promise<LocalParticipant<P, Pub, Pres, I>>
-  join(options: UniqueJoinOptions<MetaInput<I, P>>): Promise<LocalParticipant<P, Pub, Pres, I> | null>
-  join(...args: OptionsArgument<JoinOptions<MetaInput<I, P>>>): Promise<LocalParticipant<P, Pub, Pres, I>>
+  join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
+  join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
+  join(...args: OptionsArgument<JoinOptions<P>>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
@@ -474,7 +437,6 @@ interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-  I = {},
 > extends RoomShield<P, Pub, Pres> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
@@ -487,7 +449,7 @@ interface LocalParticipant<
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */
-  publish(data: MessageInput<I, Pub>, options?: PublishOptions): Promise<ChannelPublishInfo>
+  publish(data: Pub, options?: PublishOptions): Promise<ChannelPublishInfo>
   /** Publish binary, optionally on a named track with per-frame metadata. */
   publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishInfo>
 
@@ -509,19 +471,20 @@ interface LocalParticipant<
   /** What you show changed: your `meta`, whether you are connected, or `demand`.
    *  Synchronous changes are reported together. */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** Replace your metadata with the same input as at join. Propagates to all observers in real time. */
-  setMeta(meta: ReadonlyMeta<MetaInput<I, P>>): Promise<void>
+  /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a
+   *  new object, or one built from the read-only meta Room handed you. */
+  setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta(meta: MetaUpdate<MetaInput<I, P>>): Promise<void>
+  updateMeta(meta: MetaUpdate<P>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
   /** Share fast-changing state, such as your cursor or selection: the room sends the
    *  latest up to about 30 times per second, keeps it in memory only, and removes it when
    *  you leave. Pass `null` to clear it. */
-  setPresence(presence: ReadonlyMeta<PresenceInput<I, Pres>> | null): void
+  setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
-  updatePresence(presence: StateUpdate<PresenceInput<I, Pres>>): void
+  updatePresence(presence: StateUpdate<Pres>): void
 
   leave(): Promise<void>
   /** You left: with `null` where you left or the room closed, `Abort` where your server removed
