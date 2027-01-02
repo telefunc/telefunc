@@ -39,14 +39,15 @@ In `.telefunc.js` files, wrap each function that takes arguments:
 // Environment: server
 
 import { shield } from 'telefunc'
+import { updateTodo } from './updateTodo.js'
 
 const t = shield.type
-shield(onRename, [t.number, t.string]) // [!code --]
-export async function onRename(id, text) { // [!code --]
-export const onRename = shield(t.number, t.string, async (id, text) => { // [!code ++]
-  await db.todos.update(id, { text })
+shield(onTodoTextUpdate, [t.number, t.string]) // [!code --]
+export async function onTodoTextUpdate(id, text) { // [!code --]
+export const onTodoTextUpdate = shield(t.number, t.string, async (id, text) => { // [!code ++]
+  return updateTodo(id, { text })
 } // [!code --]
 }) // [!code ++]
 ```
 
-In `.telefunc.ts` files, <Link href="/validation">type each argument</Link>. Remove `shield()` only if the types cover every rule.
+With the Vite or Next.js plugin, Telefunc checks the argument types in `.telefunc.ts` files. Move <Link href="/validation#your-own-rules">your own rules</Link> into the function and remove `shield()`.

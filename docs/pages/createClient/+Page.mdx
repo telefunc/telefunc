@@ -1,11 +1,10 @@
 import { Link } from '@gemstack/docpress'
-import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server & client.
 
 Call the functions you pass to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link> with full TypeScript support.
 
-## Setup
+## `createClient(options?)`{#setup}
 
 ```ts ts-only
 // src/api.ts
@@ -27,15 +26,7 @@ const todos = await api.onNewTodo('Buy bread')
 render(todos)
 ```
 
-<Checks>
-
-- Your editor knows the names, arguments and results of your telefunctions.
-- Your website and mobile app can use the same client.
-- You can also call your functions <Link href="#server-side-rendering">while rendering a page</Link> or <Link href="#call-another-server">from another server</Link>.
-
-</Checks>
-
-For the server setup, see <Link href="/start/object" />. If your apps need different data, give each its own telefunctions and <Link href="/best-practices#share-code-between-functions-not-functions-between-screens">share the code they call</Link>.
+For the server setup, see <Link href="/start/object" />.
 
 ## Options
 
@@ -64,7 +55,7 @@ export const api = createClient<Telefunctions>({
 
 ## Server rendering{#server-side-rendering}
 
-Share `api` with your server and pass it to `new Telefunc()`:
+With `client: api`, calls on your server run directly, without HTTP or JSON serialization. The URL must be a pathname such as `'/_telefunc'`.
 
 ```ts ts-only
 // server/index.ts
@@ -76,24 +67,12 @@ import { api } from '../src/api'
 import { telefunctions } from './telefunctions.ts'
 
 const telefunc = new Telefunc({ telefunctions, client: api })
-```
-
-When you render a page, give the call its <Link href="/provideTelefuncContext">context</Link>:
-
-```ts ts-only
-// server/index.ts
-// Environment: server
-
 const todos = await provideTelefuncContext({ user }, () => api.onLoad())
 ```
 
-On your server, `api.onLoad()` runs directly without HTTP or JSON serialization. In the browser it calls your server over HTTP.
+## Calls to another server{#call-another-server}
 
-> For a client you bind to your server, use a pathname such as `'/_telefunc'`.
-
-## Call another server
-
-On Node.js, Bun, Deno or Cloudflare Workers, pass the other server's full URL and the headers it expects:
+Calls from Node.js, Bun, Deno or Cloudflare Workers to another server need a full URL.
 
 ```ts ts-only
 // server/billing.ts
@@ -107,7 +86,7 @@ export const billing = createClient<Telefunctions>({
   headers: { Authorization: `Bearer ${token}` },
 })
 
-const invoice = await billing.createInvoice(orderId)
+const invoice = await billing.onCreateInvoice(orderId)
 ```
 
 On Cloudflare, pass the `fetch` of your [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/):
@@ -120,16 +99,7 @@ const auth = createClient<AuthFunctions>({
   url: 'https://auth.internal/_telefunc', // A service binding needs a full URL
   fetch: env.AUTH.fetch.bind(env.AUTH),
 })
-const user = await auth.getUser(token)
-```
-
-Set up the binding in `wrangler.jsonc`:
-
-```jsonc
-// wrangler.jsonc
-{
-  "services": [{ "binding": "AUTH", "service": "auth-worker" }]
-}
+const user = await auth.onVerifyToken(token)
 ```
 
 ## Several clients{#several-servers}

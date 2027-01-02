@@ -16,6 +16,7 @@ export async function onDeleteTodo(id: number) {
   const todo = await db.todos.get(id)
   if (todo?.userId !== user.id) throw Abort()
   await db.todos.delete(id)
+  return db.todos.list({ userId: user.id })
 }
 ```
 
@@ -25,32 +26,29 @@ For something the user can fix, such as "This name is taken", <Link href="/valid
 
 ## Pass a value
 
-`throw Abort('signed-out')` sends the value to the browser. There it's `err.abortValue`, in <Link href="/onAbort">`onAbort()`</Link> for all calls, or where you catch the error of one call. See <Link href="/authentication#sign-people-in">how to open the login page</Link>.
+`throw Abort(value)` sends `value` to the browser as `err.abortValue`. The <Link href="/onAbort">`onAbort()`</Link> hook receives the error.
 
 ## Close what a page has open{#close-everything}
 
-It also works after the telefunction returned: in a function you returned, a channel's `listen()`, a stream, or a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link>. Everything the telefunction returned to that page closes:
+An `Abort` thrown in a returned function, channel listener, stream, <Link href="/room#decide-what-people-can-do">`Room.allow()`</Link> rule or <Link href="/yjs#control-who-can-edit">`Doc.allow()`</Link> rule closes everything the call returned to that page.
 
 ```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
-// Inside onJoinChat(), after checking who signed in
+// In onJoinChat(), with the user from getSignedInUser()
 Room.allow(room, {
-  join: true,
-  publish: (from, message) => {
-    // Closes the room for this page
-    if (bannedUsers.has(from.identity)) throw Abort('banned')
-    // false refuses only this message
-    return Message.safeParse(message).success
+  /* ... */
+  publish: () => {
+    if (bannedUsers.has(user.id)) throw Abort('banned')
+    return true
   },
 })
 ```
 
 On the page, the `room.onClose()` and `me.onLeave()` callbacks receive the `Abort`. So do the `onClose()` callbacks for channels and documents. Everyone else stays connected.
 
-To do it from somewhere else on your server, such as an admin's click, use <Link href="/getContext#abort">`getContext().abort(value)`</Link>.
-
 ## See also
 
-- <Link href="/permissions#getcontext-wrapping">Share a permission check across functions</Link>
+- <Link href="/getContext#abort">`getContext().abort(value)`</Link>
+- <Link href="/permissions" />

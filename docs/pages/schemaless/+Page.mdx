@@ -3,6 +3,14 @@ import { Checks } from '../../components/Checks/Checks'
 
 If you write both the frontend and the server, you can use a function as your API.
 
+## Which one to choose?{#which-one-to-choose}
+
+| Who uses your API? | A good fit |
+|---|---|
+| Your own frontend | RPC with <Link href="/best-practices">one function per event</Link> |
+| Third-party developers | REST or GraphQL |
+| Several teams querying many databases | GraphQL |
+
 ## What's RPC?{#rpc}
 
 Calling a function on another computer is a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call) (RPC). Here, one click completes all your to-dos:
@@ -39,21 +47,13 @@ showMessage(`Completed ${count} to-dos`)
 
 ### Security{#security}
 
-Telefunctions are public. Even someone who can't see the button can call `onCompleteAll()`. That's why the function gets the user ID from <Link href="/authentication">`getSignedInUser()`</Link> on the server.
+Telefunctions are public. Even someone who can't see the button can call `onCompleteAll()`. That's why the function gets the user ID from <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> on the server.
 
-Use <Link href="/Abort">`throw Abort()`</Link> to refuse a call and <Link href="/shield">`shield()`</Link> to check arguments.
+With the Vite or Next.js plugin, Telefunc <Link href="/validation">checks your TypeScript argument types</Link>. To refuse a call, use <Link href="/Abort">`throw Abort()`</Link>.
 
 ### Performance{#performance}
 
 The button sends no IDs and gets back only a count. If it doesn't show the count, your function can return nothing.
-
-## Which one to choose?{#which-one-to-choose}
-
-| Who uses your API? | A good fit |
-|---|---|
-| Your own frontend | RPC with <Link href="/best-practices">one function per event</Link> |
-| Third-party developers | REST or GraphQL |
-| Several teams querying many databases | GraphQL |
 
 ## Other people's apps{#third-parties}
 

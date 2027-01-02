@@ -4,22 +4,17 @@ import { Link } from '@gemstack/docpress'
 
 Use `new Telefunc()` to answer telefunction calls on your server.
 
-## Setup
+## `new Telefunc(options?)`{#setup}
 
 ```ts
 // server.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth'
 
 const telefunc = new Telefunc()
 
-const response = await telefunc.serve({
-  request,
-  // Look up the user only for telefunction calls
-  context: async () => ({ user: await getUser(request.headers) })
-})
+const response = await telefunc.serve({ request })
 ```
 
 With Express, pass the Node.js objects directly to avoid converting the streams:
@@ -49,7 +44,7 @@ If you run a `node:http` server such as Express on Bun or Deno, use `telefunc/no
 
 > With `Deno.serve()`, set `"unstable": ["no-legacy-abort"]` in `deno.json` so [`request.signal` only aborts on a disconnect](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
 
-For <Link href="/getContext">`getContext()`</Link>, pass `context` as an object or a function that returns one. On Cloudflare, pass the function to <Link href="/stream/cloudflare#context">`new Telefunc()`</Link>.
+On Node.js, Bun and Deno, `telefunc.serve()` accepts a `context` object for <Link href="/getContext">`getContext()`</Link> or a function that returns one. The function runs only for telefunction calls. A <Link href="/stream/cloudflare#context">Cloudflare Durable Object</Link> takes the function in `new Telefunc({ context })`.
 
 ## Methods
 

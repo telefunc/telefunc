@@ -2,7 +2,9 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Give your telefunctions what they need to know about a request, such as the signed-in user. Wrap your request handler once:
+## Middleware{#middleware}
+
+Wrap your request handler to give telefunctions the signed-in user:
 
 ```ts ts-only
 // server.ts
@@ -19,7 +21,7 @@ async function middleware(request: Request, next: () => Promise<Response>) {
 
 Calls from the browser and calls you make while rendering a page both get it from <Link href="/getContext">`getContext()`</Link>. See <Link href="/authentication#2-hand-it-to-your-functions">where the handler is in your framework</Link>.
 
-## For one call{#middleware}
+## For one call{#for-one-call}
 
 When you call a telefunction yourself, for example in a test:
 

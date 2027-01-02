@@ -14,7 +14,7 @@ function toFileKey(filePathAbsolute: string, rootDir: string): string {
   const root = rootDir.replace(TRAILING_SLASHES_RE, '')
   assertUsage(
     filePathAbsolute.startsWith(`${root}/`),
-    `The telefunc file ${filePathAbsolute} needs to live inside the root directory ${root || '/'}: move it there, see https://telefunc.com/root`,
+    `The telefunc file ${filePathAbsolute} needs to live inside the root directory ${root || '/'}: move it there, see https://telefunc.com/config#monorepo`,
   )
   const relativePath = filePathAbsolute.slice(root.length + 1)
   assertPosixPath(relativePath)

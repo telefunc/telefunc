@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Say which arguments a telefunction takes. With TypeScript and Telefunc's Vite or Next.js plugin you don't need it, because <Link href="/validation">your types are checked automatically</Link>.
+With TypeScript and the Vite or Next.js plugin, <Link href="/validation">Telefunc checks your types automatically</Link>. In JavaScript or without a plugin, `shield()` takes one schema per argument.
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -10,43 +10,26 @@ Say which arguments a telefunction takes. With TypeScript and Telefunc's Vite or
 
 import { shield } from 'telefunc'
 import { z } from 'zod'
+import { updateTodo } from './updateTodo'
 
-const Text = z.string().trim().min(1, 'Write something first.')
+const Text = z.string().trim()
 
-export const onRename = shield(z.int(), Text, async (id, text) => {
-  await db.todos.update(id, { text })
+export const onTodoTextUpdate = shield(z.int(), Text, async (id, text) => {
+  return updateTodo(id, { text })
 })
 ```
 
-Pass one schema for each argument, from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. Your function gets the parsed values: `onRename(1, ' Buy milk ')` saves `'Buy milk'`.
+Schemas can come from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. Your function gets the parsed values: `onTodoTextUpdate(1, ' Buy milk ')` saves `'Buy milk'`.
 
-The browser can only send arguments that have a schema or a TypeScript type. The same goes for <Link href="/stream#returned-functions">functions you return</Link>.
+The same checks apply to arguments of <Link href="/stream#returned-functions">functions you return</Link>.
 
 ## Validation errors
 
-If the schema rejects an argument, the page gets a `ShieldValidationError`:
-
-```ts ts-only
-// TodoList.ts
-// Environment: client
-
-import { ShieldValidationError } from 'telefunc/client'
-import { onRename } from './TodoList.telefunc'
-
-try {
-  await onRename(1, '')
-} catch (err) {
-  if (!(err instanceof ShieldValidationError)) throw err
-  showIssues(err.issues)
-  // [{ argument: 1, path: [], message: 'Write something first.' }]
-}
-```
-
-Each issue tells you which argument (starting at zero) and which field the schema rejected. With automatic TypeScript checks, `err.issues` is empty.
+A rejected argument throws a <Link href="/errors">`ShieldValidationError`</Link>. For a schema, `err.issues` lists the zero-based `argument` index, field `path` and `message` for each issue. For automatic TypeScript checks, the list is empty.
 
 ## Other schema libraries
 
-You can pass [Valibot](https://valibot.dev) or [ArkType](https://arktype.io) schemas to `shield()` too:
+The same `Text` schema in [Valibot](https://valibot.dev) and [ArkType](https://arktype.io):
 
 ```ts ts-only
 // Text.ts
@@ -56,9 +39,9 @@ import * as v from 'valibot'
 import { type } from 'arktype'
 
 // Valibot
-const ValibotText = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+const ValibotText = v.pipe(v.string(), v.trim())
 // ArkType
-const ArkText = type('string.trim').to('1 <= string <= 200')
+const ArkText = type('string.trim')
 ```
 
 ## Built-in types
@@ -70,10 +53,11 @@ Without a schema library, use `shield.type`:
 // Environment: server
 
 import { shield } from 'telefunc'
+import { updateTodo } from './updateTodo'
 
 const t = shield.type
-export const onRename = shield(t.number, t.string, async (id, text) => {
-  await db.todos.update(id, { text })
+export const onTodoTextUpdate = shield(t.number, t.string, async (id, text) => {
+  return updateTodo(id, { text })
 })
 ```
 

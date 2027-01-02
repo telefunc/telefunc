@@ -1,7 +1,7 @@
 import { Link } from '@gemstack/docpress'
 import Client from '../start/object/Client.mdx'
 
-You can keep your Zod schemas and database functions when you move from tRPC to Telefunc.
+Keep your Zod schemas and database functions.
 
 <div className="renamed">
 
@@ -9,11 +9,12 @@ You can keep your Zod schemas and database functions when you move from tRPC to 
 |---|---|
 | A router | An <Link href="/start/object">object of functions</Link> |
 | `.query()`, `.mutation()` | An async function |
-| `.input(z.string())` | `shield(z.string(), …)` |
+| `.input(z.string())` | `shield(z.string(), …)` without a plugin |
 | `ctx` | <Link href="/getContext">`getContext()`</Link> |
 | `protectedProcedure` | A function you call first |
-| `throw new TRPCError(…)` | <Link href="/Abort">`throw Abort(…)`</Link> |
-| `.subscription()` | An async generator or a live query |
+| Refuse access | <Link href="/Abort">`throw Abort()`</Link> |
+| Show a form error | <Link href="/validation#your-own-rules">Return it</Link> |
+| `.subscription()` | A <Link href="/live">live query</Link> for rows, an <Link href="/stream#async-generator">async generator</Link> for a finite stream |
 
 </div>
 
@@ -60,7 +61,7 @@ const created = await api.onCreateUser({ name: 'Alice' })
 
 ## Who's allowed{#permissions}
 
-Call <Link href="/authentication">`getSignedInUser()`</Link> first in each protected function:
+Call <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> first in each protected function:
 
 ```ts ts-only
 // telefunctions.ts
@@ -79,35 +80,33 @@ export const telefunctions = {
 
 ## Your subscriptions{#subscriptions}
 
-Keep your generator and get its `signal` from <Link href="/getContext">`getContext()`</Link>:
+To keep a list up to date, return a <Link href="/live">live query</Link>. With TanStack Query, use <Link href="/live#tanstack-query">`watch()`</Link>.
+
+For one build's log, keep your generator. Give the log reader the call's <Link href="/onClose#context-signal">`signal`</Link> so it can stop when the page closes:
 
 ```ts ts-only
 // telefunctions.ts
 // Environment: server
 
-import { on } from 'node:events'
 import { getContext } from 'telefunc'
-import { events } from './server/events'
+import { readBuildLog } from './server/build'
 
 export const telefunctions = {
   /* ... */
-  async *onPostAdd() {
-    const { signal } = getContext()
-    for await (const [post] of on(events, 'add', { signal })) yield post
+  async *onBuildLog() {
+    yield* readBuildLog(getContext().signal)
   },
 }
 ```
 
 ```ts ts-only
-// Posts.ts
+// Build.ts
 // Environment: client
 
 import { api } from './api'
 
-for await (const post of api.onPostAdd()) showPost(post)
+for await (const line of api.onBuildLog()) showLine(line)
 ```
-
-> To keep a list up to date, you can also return a <Link href="/live">live query</Link> and use <Link href="/live#tanstack-query">`watch()`</Link> with TanStack Query.
 
 ## Move one function at a time
 

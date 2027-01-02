@@ -165,7 +165,7 @@ function checkAnswer(response: Response, callContext: TelefuncId & { telefuncUrl
   const answer = `The answer to ${call} was ${describeAnswer(response)}`
   assertUsage(
     knownStatus,
-    `${answer}. Telefunc doesn't seem to be installed at ${callContext.telefuncUrl}, see https://telefunc.com/install`,
+    `${answer}. Telefunc doesn't seem to be installed at ${callContext.telefuncUrl}, see https://telefunc.com/start#set-it-up`,
   )
   assertUsage(
     false,
