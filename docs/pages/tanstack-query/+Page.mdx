@@ -72,7 +72,7 @@ const { data, fetchNextPage } = useInfiniteQuery({
 
 ## Show a change at once{#optimistic}
 
-Show the new to-do before your server has it. Once the call ends, the list loads again, with the saved to-do:
+Show the new to-do right away. Once the call ends, the list loads again, with what your server saved:
 
 ```ts
 // TodoList.tsx
@@ -92,8 +92,6 @@ const { mutate: addTodo } = useMutation({
   onSettled: () => queryClient.invalidateQueries({ queryKey }),
 })
 ```
-
-If the call fails, the list is as it was before.
 
 ## Render it on the server{#ssr}
 

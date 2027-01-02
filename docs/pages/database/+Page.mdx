@@ -79,7 +79,7 @@ To have the to-dos in your page's HTML already, call `onLoad()` while your serve
 
 ## On every screen{#live}
 
-Add `.live()` to the same query, and the list updates by itself when anybody adds a to-do:
+Add `.live()` to the query, and the list updates by itself when anybody adds a to-do. So `onNewTodo()` only saves it:
 
 :::Choice{#Prisma}
 ```ts ts-only
@@ -88,6 +88,10 @@ Add `.live()` to the same query, and the list updates by itself when anybody add
 
 export async function onLoad() {
   return await Todo.all().live() // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  await Todo.create({ text })
 }
 ```
 :::
@@ -100,6 +104,10 @@ export async function onLoad() {
 export async function onLoad() {
   return await db.select().from(todos).live() // [!code highlight]
 }
+
+export async function onNewTodo(text: string) {
+  await db.insert(todos).values({ text })
+}
 ```
 :::
 
@@ -111,6 +119,10 @@ export async function onLoad() {
 export async function onLoad() {
   return await db.selectFrom('todos').selectAll().execute().live() // [!code highlight]
 }
+
+export async function onNewTodo(text: string) {
+  await db.insertInto('todos').values({ text }).execute()
+}
 ```
 :::
 
@@ -121,6 +133,8 @@ export async function onLoad() {
 const todos = await onLoad()
 render(todos.data)
 todos.onChange(() => render(todos.data)) // [!code highlight]
+
+addButton.onclick = () => onNewTodo(input.value)
 ```
 
 Next, <Link href="/live">set up live queries</Link>.
