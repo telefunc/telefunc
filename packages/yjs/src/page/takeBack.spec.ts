@@ -304,16 +304,24 @@ test('a page that keeps old versions still has what it deleted', async () => {
   expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
 })
 
-test('the rule sees all waiting edits in `after`', async () => {
+test('the rule and the server both see the waiting edits together', async () => {
+  const server = new PageDoc('room', 'doc')
   const checked: string[] = []
-  const { toServer } = openConnection(new PageDoc('room', 'doc'), 'asked', (after) => {
+  const seen: string[] = []
+  server.onChange(() => seen.push(server.getText('text').toString()))
+  const { channel, toServer } = openConnection(server, 'asked', (after) => {
     checked.push(after.getText('text').toString())
-    return false
+    return true
   })
-  const doc = new Y.Doc()
-  for (const word of ['milk', ' and eggs']) toServer.queue.push(editMessage(append(doc, word)))
-  await Promise.all([toServer.deliver(), toServer.deliver()])
-  expect(checked).toEqual(['milk and eggs'])
+  const doc = new PageDoc('room', 'doc')
+  new PageEdits(doc, channel, 'asked')
+  const text = doc.getText('text')
+  text.insert(0, 'sugar')
+  text.delete(0, 5)
+  text.insert(0, 'milk')
+  await Promise.all([toServer.deliver(), toServer.deliver(), toServer.deliver()])
+  expect(checked).toEqual(['milk'])
+  expect(seen).toEqual(checked)
 })
 
 test('an edit of a page that builds on one the server lacks is dropped', async () => {

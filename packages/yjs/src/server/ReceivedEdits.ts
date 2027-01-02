@@ -21,7 +21,7 @@ class ReceivedEdits {
   }
 
   apply(message: Uint8Array, page: ConnectedPage): void {
-    applyPageEdit(this.doc, message, page)
+    applyPageEdits(this.doc, [message], page)
   }
 
   /** Applies the edits only if `rule` allows them together. */
@@ -42,7 +42,7 @@ class ReceivedEdits {
     if (answer !== true) return answer
     // First, as the app can change the doc again in answer to the edit
     if (after && this.changes === changesInCopy) this.copy = after
-    for (const message of messages) this.apply(message, page)
+    applyPageEdits(this.doc, messages, page)
     return answer
   }
 
@@ -54,22 +54,27 @@ class ReceivedEdits {
     const { pendingStructs, pendingDs } = this.doc.store
     if (pendingStructs) Y.applyUpdateV2(copy, ownBytes(pendingStructs.update))
     if (pendingDs) Y.applyUpdateV2(copy, ownBytes(pendingDs))
-    for (const message of messages) applyPageEdit(copy, ownBytes(message), page)
+    applyPageEdits(copy, messages.map(ownBytes), page)
     return copy
   }
 }
 
-/** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
-function applyPageEdit(doc: Y.Doc, message: Uint8Array, origin: ConnectedPage): void {
+/** Observers should see only the result the rule checked. */
+function applyPageEdits(doc: Y.Doc, messages: Uint8Array[], origin: ConnectedPage): void {
   const { store } = doc
   const { pendingStructs, pendingDs } = store
   store.pendingStructs = null
   store.pendingDs = null
   try {
-    applyEdit(doc, message, { origin })
+    doc.transact(() => {
+      for (const message of messages) {
+        applyEdit(doc, message, { origin })
+        // Drop what builds on a missing edit before the next message can supply it
+        store.pendingStructs = null
+        store.pendingDs = null
+      }
+    }, origin)
   } finally {
-    store.pendingStructs = null
-    store.pendingDs = null
     if (pendingStructs) Y.applyUpdateV2(doc, pendingStructs.update, Servers)
     if (pendingDs) Y.applyUpdateV2(doc, pendingDs, Servers)
   }
