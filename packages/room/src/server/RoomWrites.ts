@@ -144,8 +144,8 @@ class RoomWrites {
         const proposed = metaAfter(sender.meta, write)
         const checked = await member.checks.meta(member.actor, proposed)
         // A schema or a change of union member can remove fields outside the patch.
-        if (member.checks.schema.meta || checked !== proposed) write = { replace: checked }
-        if (rule) await rule(sender, metaAfter(sender.meta, write))
+        if (checked !== proposed) write = { replace: checked }
+        if (rule) await rule(sender, checked)
       }
       admitted()
       const args = { id, write, claims: this.claims }
