@@ -41,6 +41,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /ssr — server-side rendering, initial data, live queries, prerendering
 - /database — read and write with Prisma, Drizzle or Kysely
 - /tanstack-query — useQuery(), watch(), arguments, infinite queries, server rendering
+- /tanstack-db — optimistic inserts, updates and deletes with createCollection(), queryCollectionOptions() and watch()
 
 ## Users, inputs and errors
 

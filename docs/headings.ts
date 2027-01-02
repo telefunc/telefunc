@@ -94,6 +94,11 @@ const headings = [
   },
   {
     level: 2,
+    title: 'TanStack DB',
+    url: '/tanstack-db',
+  },
+  {
+    level: 2,
     title: 'Best practices',
     url: '/best-practices',
   },
