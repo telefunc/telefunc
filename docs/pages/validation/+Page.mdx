@@ -7,8 +7,11 @@ The browser can send anything. Telefunc checks it against your TypeScript types,
 // TodoList.telefunc.ts
 // Environment: server
 
+import { getSignedInUser } from './getSignedInUser'
+
 export async function onNewTodo(text: string) {
-  await db.todos.insert({ text }) // `text` is always a string
+  const user = getSignedInUser()
+  await db.todos.insert({ text, userId: user.id }) // `text` is always a string
 }
 ```
 
@@ -30,7 +33,7 @@ await onNewTodo(42)
 
 </Checks>
 
-Only a value of type `any` goes unchecked. In JavaScript, or without the plugin, use <Link href="#shield">`shield()`</Link>.
+Only values of type `any` and `unknown` go unchecked. In JavaScript, or without the plugin, use <Link href="#shield">`shield()`</Link>.
 
 ## Your own rules
 
@@ -40,9 +43,12 @@ An empty text is still a `string`. Check it in your function, and return what th
 // TodoList.telefunc.ts
 // Environment: server
 
+import { getSignedInUser } from './getSignedInUser'
+
 export async function onNewTodo(text: string) {
-  if (text.trim() === '') return { error: 'Write something first.' }
-  await db.todos.insert({ text })
+  const user = getSignedInUser()
+  if (text.trim() === '') return { error: 'Write something first.' } // [!code highlight]
+  await db.todos.insert({ text, userId: user.id })
 }
 ```
 
@@ -101,9 +107,11 @@ Your types can't be read there, so say what each argument is with <Link href="/s
 
 import { shield } from 'telefunc'
 import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
 
-export const onRename = shield(z.int(), z.string(), async (id, text) => {
-  await db.todos.update(id, { text })
+export const onNewTodo = shield(z.string(), async (text) => {
+  const user = getSignedInUser()
+  await db.todos.insert({ text, userId: user.id })
 })
 ```
 

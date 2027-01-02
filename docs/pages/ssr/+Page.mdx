@@ -153,7 +153,7 @@ export class TodoList {
 
 ## The signed-in user{#context}
 
-Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>.
+Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>. Redirect signed-out visitors in your framework before the page renders, because <Link href="/onAbort">`onAbort()`</Link> runs only in the browser.
 
 :::Choice{id="Next.js"}
 In a Server Component, pass the user with the call:

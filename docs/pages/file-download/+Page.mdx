@@ -64,13 +64,12 @@ await video.saveToDisk({ mode: 'opfs' }) // Save launch.mp4
 const video = await onDownloadVideo()
 video.onProgress((loaded, total) => showProgress(loaded, total))
 cancelButton.onclick = () => video.cancel()
-const file = await video.saveToMemory() // Rejects if cancelled
-playVideo(file)
+await video.saveToDisk({ mode: 'opfs' }) // Rejects if cancelled
 ```
 
 ## Download several files
 
-Each one has its own progress, and can be cancelled on its own:
+Each one has its own progress, and can be cancelled on its own. `saveToOpfs()` gives your page a file to play, and the user's downloads stay as they are:
 
 ```ts ts-only
 // Album.ts

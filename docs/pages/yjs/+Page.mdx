@@ -153,7 +153,7 @@ import { Abort, Broadcast, getContext } from 'telefunc'
 export async function onOpenDoc(docId: string) {
   const user = getSignedInUser()
   const { abort, onClose } = getContext()
-  const unsubscribe = Broadcast.subscribe(`access:${user.id}`, () => abort()) // [!code highlight]
+  const unsubscribe = Broadcast.subscribe(`access:${docId}:${user.id}`, () => abort()) // [!code highlight]
   onClose(unsubscribe)
   await unsubscribe.opened // Before the check, so that no change is missed
   if (!(await canOpen(user, docId))) throw Abort()
@@ -170,7 +170,7 @@ Where you change someone's access, close what they have open:
 // Members.telefunc.ts
 // Environment: server
 
-await Broadcast.publish(`access:${userId}`, null)
+await Broadcast.publish(`access:${docId}:${userId}`, null)
 ```
 
 The page's `doc.onClose()` gets an <Link href="/Abort">`Abort`</Link>. Without `edit`, a page can only read.
@@ -183,8 +183,9 @@ Pass a function, and `after` is the document with the changes in it:
 // Editor.telefunc.ts
 // Environment: server
 
+const mayEdit = await canEdit(user, docId)
 Doc.allow(doc, {
-  edit: ({ after }) => after.getText('content').length < 100_000,
+  edit: ({ after }) => mayEdit && after.getText('content').length < 100_000,
 })
 ```
 
@@ -223,7 +224,12 @@ export async function onOpenCard(cardId: string) {
   const card = await db.cards.get(cardId)
   if (!card || !(await canOpen(user, card.boardId))) throw Abort()
   const room = await Room.getOrCreate(`board:${card.boardId}`)
-  const doc = await Doc.open({ room, name: `card:${cardId}` })
+  const doc = await Doc.open({
+    room,
+    name: `card:${cardId}`,
+    load: () => db.cards.getBytes(cardId),
+    save: (bytes) => db.cards.updateBytes(cardId, bytes),
+  })
   Doc.allow(doc, { edit: await canEdit(user, card.boardId) })
   return { doc }
 }

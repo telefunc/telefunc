@@ -20,16 +20,16 @@ npm install @telefunc/rxjs rxjs
 
 ## Server to browser{#live-stock-ticker}
 
-Return an `Observable`, such as a stock price:
+Return an `Observable` that you have, such as a stock price:
 
 ```ts ts-only
 // StockPrice.telefunc.ts
 // Environment: server
 
-import { map, timer } from 'rxjs'
+import { pricesOf } from './market'
 
 export async function onStockPrice(symbol: string) {
-  return timer(0, 1000).pipe(map(() => getLatestPrice(symbol)))
+  return pricesOf(symbol) // Observable<number>
 }
 ```
 
@@ -44,37 +44,35 @@ const price$ = await onStockPrice('AAPL')
 price$.pipe(take(10)).subscribe((price) => updateChart(price))
 ```
 
-After ten prices, `take(10)` unsubscribes and the timer stops on the server.
+After ten prices, `take(10)` unsubscribes, on your server too.
 
 ## Both directions{#collaborative-editor}
 
-Return the same `Subject` to everyone:
+Return a `Subject`, and pages can send too. Here, they control the volume of a music player:
 
 ```ts ts-only
-// Editor.telefunc.ts
+// Player.telefunc.ts
 // Environment: server
 
-import { Subject } from 'rxjs'
+import { volume } from './player' // Subject<number>
 
-const edits = new Subject<string>()
-
-export async function onJoinEditor() {
-  return edits
+export async function onOpenPlayer() {
+  return volume
 }
 ```
 
 ```ts
-// Editor.ts
+// Player.ts
 // Environment: client
 
-import { onJoinEditor } from './Editor.telefunc'
+import { onOpenPlayer } from './Player.telefunc'
 
-const edits = await onJoinEditor()
-edits.subscribe((text) => appendText(text))
-edits.next('Hello') // Appears here once, and on the other pages
+const volume = await onOpenPlayer()
+volume.subscribe((value) => showVolume(value))
+slider.oninput = () => volume.next(slider.valueAsNumber) // On every page, and on your server
 ```
 
-Every page that gets the `Subject` can send on it. For a page that only listens, return `edits.asObservable()`.
+Every page that gets the `Subject` can send on it. For a page that only listens, return `volume.asObservable()`.
 
 > A `Subject` lives on one server. For people across several servers, use a <Link href="/room">room</Link>, and for a text they edit together, a <Link href="/yjs">shared document</Link>.
 

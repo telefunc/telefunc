@@ -23,12 +23,13 @@ export async function onCall() {
 // Call.ts
 // Environment: client
 
+import { close } from 'telefunc/client'
 import { onCall } from './Call.telefunc'
 
 const channel = await onCall()
 channel.listenBinary((audio) => play(audio))
 onMicrophone((audio) => channel.sendBinary(audio))
-hangUpButton.onclick = () => channel.close()
+hangUpButton.onclick = () => close(channel)
 ```
 
 If only your server sends, an <Link href="/stream#async-generator">`async function*`</Link> is simpler.
@@ -49,6 +50,7 @@ type FromServer = (event: { type: 'computer-moved'; board: string }) => void
 export async function onPlay() {
   const channel = new Channel<FromPage, FromServer>()
   channel.listen((move) => game.play(move)) // Returns { board }
+  game.onComputerMove((board) => channel.send({ type: 'computer-moved', board }))
   return channel.client
 }
 ```

@@ -44,7 +44,7 @@ If one of them throws, the message may have arrived anyway. So sending it again 
 
 ## Someone joins later
 
-They get what you send from then on. For what came before, use a <Link href="/live">live query</Link>, or return <Link href="/room#keep-the-chat-history">a room with its history</Link>.
+They get what you send from then on. For the last message, publish it with <Link href="/room#tracks">`retain: true`</Link>. For everything that came before, return <Link href="/room#keep-the-chat-history">a room with its history</Link>, or a <Link href="/live">live query</Link>.
 
 ## Lossy messages
 

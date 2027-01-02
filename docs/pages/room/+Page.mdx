@@ -123,12 +123,17 @@ A message can be in the history and arrive live too. Keep them by ID, and each o
 // Chat.ts
 // Environment: client
 
+import { onJoinChat, onSendMessage } from './Chat.telefunc'
+
 const { room, history } = await onJoinChat('general')
 const messages = new Map(history.map((message) => [message.id, message]))
 render(messages)
 room.subscribe((message) => render(messages.set(message.id, message)))
 
-sendButton.onclick = () => onSendMessage('general', input.value)
+sendButton.onclick = async () => {
+  const res = await onSendMessage('general', input.value)
+  if (res?.error) showError(res.error)
+}
 ```
 
 ## Decide what people can do{#control-who-can-join-and-post}
@@ -142,13 +147,12 @@ A page can do only what `Room.allow()` says. Allow an action with `true`, or che
 // Inside onJoinChat()
 const friends = await db.friends.of(user.id)
 Room.allow(room, {
-  publish: user.isMember,
   presence: true,
   send: (_from, to) => friends.some((friend) => friend.id === to.identity),
 })
 ```
 
-What you leave out is refused. Here, a page can't change its name, because `meta` is missing. Your server needs no permission.
+What you leave out is refused. Here, a page can't write past `onSendMessage()`, because `publish` is missing, and can't change its name, because `meta` is missing. Your server needs no permission.
 
 A function runs for each message. So load what it needs before, and use the `user` from your telefunction, because `getContext()` isn't available in it.
 
@@ -158,7 +162,7 @@ A function runs for each message. So load what it needs before, and use the `use
 
 ### Rules for messages{#schema}
 
-Telefunc <Link href="/validation">checks each message</Link> against your types. For rules of your own, pass a schema in place of the type:
+Telefunc <Link href="/validation">checks each message</Link> against your types. For rules of your own in a chat that pages write to with `me.publish()`, pass a schema in place of the type:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -202,7 +206,7 @@ const me = await room.join({
 
 ### Without signing in
 
-Allow `join`, and let visitors choose a name on the page:
+Allow `join` and `meta`, and let visitors choose a name on the page:
 
 ```ts ts-only
 // Lobby.telefunc.ts
@@ -210,7 +214,7 @@ Allow `join`, and let visitors choose a name on the page:
 
 export async function onOpenLobby() {
   const room = await Room.getOrCreate<RoomMeta, Member, Message>('lobby')
-  Room.allow(room, { join: true, publish: true })
+  Room.allow(room, { join: true, meta: true, publish: true })
   return { room }
 }
 ```
@@ -249,8 +253,10 @@ me.listen((message, { from }) => {
   return 'Ready!'
 })
 
-const ben = room.getParticipants().find(({ meta }) => meta.name === 'Ben')
-if (ben) await me.send(ben, 'Shall we start?', { ack: true }) // 'Ready!'
+// `person` is one of the participants that showPeople() lists
+onPersonClick(async (person) => {
+  const answer = await me.send(person, 'Shall we start?', { ack: true }) // 'Ready!'
+})
 ```
 
 If nobody answers within a minute, `send()` throws a <Link href="/errors#roomerror">`RoomError`</Link>.

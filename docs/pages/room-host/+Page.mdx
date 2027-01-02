@@ -63,19 +63,30 @@ Another server that called `Room.host()` takes over, with the same `host.id` and
 
 ## Bots
 
-A bot that only answers needs no host. Join it with `hidden: true`, and it isn't in the list of participants:
+Host a <Link href="/room">chat</Link>, and the host is a bot that answers once, however many servers you have. This one shows an AI answer to everyone, word by word:
 
 ```ts ts-only
-// bot.ts
+// Chat.telefunc.ts
 // Environment: server
 
-import { Room, type RoomMeta } from '@telefunc/room'
+// Inside onJoinChat()
+await Room.host(room, (chat, bot) =>
+  chat.subscribe(async ({ text: question }) => {
+    if (!question.startsWith('@ai ')) return
+    let text = ''
+    for await (const words of ai.streamText({ question })) {
+      text += words
+      await bot.publish({ text }, { track: 'answer', retain: true })
+    }
+  }),
+)
+```
 
-const room = await Room.getOrCreate<RoomMeta, {}, { text: string }>('general')
-const bot = await room.join({ hidden: true })
-room.subscribe(async ({ text }) => {
-  if (text === '/time') await bot.publish({ text: new Date().toISOString() })
-})
+```ts
+// Chat.ts
+// Environment: client
+
+room.subscribe(({ text }) => showAnswer(text), { track: 'answer' })
 ```
 
 ## See also
