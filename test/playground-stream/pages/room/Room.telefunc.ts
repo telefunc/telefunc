@@ -143,7 +143,7 @@ export {
 import { Buffer } from 'node:buffer'
 import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug, shield } from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
-import { Room, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant, type ParticipantMeta } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
 import { allowAll } from '../../allow-all'
 import { sleep } from '../../sleep'
@@ -1277,7 +1277,7 @@ async function onOpenSlowGuardRoom(roomId: string) {
 /** 200 concurrent Room.updateMeta() calls, then 20 concurrent Room.setMeta() calls, and a member's 100 concurrent
  *  updateMeta() and setMeta() calls; returns the room meta and the member's meta as a fresh view reads them. */
 async function onConcurrentMetaWrites(roomId: string) {
-  const me = await Room.join(roomId, { meta: { name: 'Writer', round: -1 } })
+  const me = await Room.join<ParticipantMeta>(roomId, { meta: { name: 'Writer', round: -1 } })
   const keys = Array.from({ length: 200 }, (_, i) => i)
   await Promise.all(keys.map((i) => Room.updateMeta(roomId, { [`k${i}`]: i })))
   const afterAttributes = Object.keys(present(await Room.get(roomId), 'the room').meta)
@@ -1306,7 +1306,7 @@ const replacing = new Map<string, { timer: ReturnType<typeof setInterval>; write
  *  10 ms, each replace overlapping the ones before it, until `onStopReplacingMeta()`. A store slower than that, as
  *  Redis is, gets the next pair only while at most one pair is in flight, so what it queues stays bounded. */
 async function onReplaceMetaInLoop(roomId: string) {
-  const me = await Room.join(roomId, { meta: { name: 'Big', ...bigMeta('a') } })
+  const me = await Room.join<ParticipantMeta>(roomId, { meta: { name: 'Big', ...bigMeta('a') } })
   await Room.setMeta(roomId, bigMeta('a'))
   let round = 0
   let inFlight = 0
@@ -1334,7 +1334,7 @@ async function onStopReplacingMeta(roomId: string) {
 /** A member's `a` meta, set as its write `gen` (a replace from 9 or 99 writes keys one digit longer), read by the room's
  *  roster while `write` commits between the read's first and second page: 'before', 'after', or the keys the read got. */
 async function onReadMetaAcrossWrite(roomId: string, write: 'replace' | 'replace with no keys' | 'merge', gen: number) {
-  const member = await Room.join(roomId, { meta: {} })
+  const member = await Room.join(roomId)
   for (let seq = 1; seq < gen; seq++) await member.updateMeta({ seq })
   await member.setMeta(bigMeta('a'))
   const held = holdCellPages(roomId, 'pm:', 1)
