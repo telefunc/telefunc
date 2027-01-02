@@ -2,6 +2,7 @@ export type {
   Room,
   RoomInfo,
   RoomOptions,
+  RoomSchema,
   RoomMeta,
   RoomGetOptions,
   GetOrCreateOptions,
@@ -39,11 +40,12 @@ export type {
 }
 
 import type { ChannelPublishInfo } from 'telefunc/client'
-import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import type { SchemaFor, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
-type RoomShield<P, Pub, Pres> = {
+/** The plugin reads these types for writes through a room or participant. */
+type RoomShield<P, Pub, Pres, M = unknown> = {
   readonly [TELEFUNC_SHIELDS]: {
+    roomMeta: M
     meta: P
     data: Pub
     presence: Pres
@@ -146,8 +148,8 @@ type AfterJoinHook<P extends ParticipantMeta = ParticipantMeta> = (
   info: { joinedAt: number },
 ) => void | Promise<void>
 
-/** What `Room.allow()` takes: what a page may do in the room it is returned, each action `true` or a function that
- *  returns `true` for what it allows. An action left out is refused.
+/** What `Room.allow()` takes: what a page may do in the room it is returned, a boolean or a function per action.
+ *  Only `true` allows the action. An action left out is refused.
  *  Throwing `Abort(reason)` in a rule closes everything the telefunction returned to that page. */
 type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends PresenceState = PresenceState> = {
   /** `room.join()` */
@@ -175,20 +177,30 @@ type InitialMeta<M> = {
 type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
 type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 
-type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, keyof RoomGetOptions>
+type RoomSchema<P = ParticipantMeta, Pub = unknown, Pres = PresenceState> = {
+  /** The message schema must validate synchronously. */
+  message?: SchemaFor<Pub>
+  /** The presence schema must validate synchronously. */
+  presence?: SchemaFor<Pres>
+  meta?: SchemaFor<P>
+}
+
+type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, 'tail'>
 type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
 interface RoomSetup extends RoomGetOptions {
-  /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
-   *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
+  /** Milliseconds until close if no visible participant ever joined and no page has the room open.
+   *  `Infinity` keeps it open. Default: `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
-  /** Milliseconds an unheld room a member had joined stays before it closes; `Infinity`
-   *  never. Default: `roomConfig.departureTimeout` from `@telefunc/room`. */
+  /** Milliseconds until close once no visible participant remains and no page has the room open.
+   *  `Infinity` keeps it open. Default: `roomConfig.departureTimeout` from `@telefunc/room`. */
   departureTimeout?: number
 }
 
 type RoomGetOptions = {
   /** Hold a bounded server-side live tail until the client's first subscription. */
   tail?: boolean
+  /** A meta or presence schema runs on the whole state at each change, so it must accept its result unchanged. */
+  schema?: RoomSchema
 }
 
 /** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
@@ -417,7 +429,7 @@ type Room<
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
   ): () => void
-} & RoomShield<P, Pub, Pres>
+} & RoomShield<P, Pub, Pres, M>
 
 /** Your returnable participant handle, returned by `join()`. */
 interface LocalParticipant<

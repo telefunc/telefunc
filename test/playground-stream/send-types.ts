@@ -1,9 +1,9 @@
 // Channel types checked by `pnpm run test:types` and never run.
 
-export { serverSendTypes, pageSendTypes, channelIdTypes, functionTypes }
+export { serverSendTypes, pageSendTypes, channelIdTypes, functionTypes, schemaTypes }
 
 import { expectTypeOf } from 'vitest'
-import { Channel, type ClientChannel } from 'telefunc'
+import { BroadcastChannel, Channel, shield, type ClientChannel } from 'telefunc'
 
 /** A generic helper forwards its data to an untyped channel, and a typed channel refuses bytes. */
 function serverSendTypes(channel: Channel, chat: Channel<never, { text: string }>) {
@@ -41,6 +41,10 @@ function channelIdTypes(id: string, ack: boolean) {
 /** Typed by functions: a send gives what the page's listener answers, and a listener gets what the page sends. */
 function functionTypes() {
   const channel = new Channel<(msg: string) => undefined, (msg: number) => Promise<void>>({ ack: true })
+  // @ts-expect-error The page sends strings.
+  void channel.client.send(1)
+  // @ts-expect-error The server sends numbers.
+  void channel.send('x')
   expectTypeOf(channel.send(1)).toEqualTypeOf<Promise<void>>()
   channel.listen((msg) => {
     expectTypeOf(msg).toEqualTypeOf<string>()
@@ -48,4 +52,24 @@ function functionTypes() {
   })
   const oneWay = new Channel<never, (msg: string) => void>()
   expectTypeOf(oneWay.send('hello', { ack: true })).toEqualTypeOf<Promise<void>>()
+}
+
+function schemaTypes() {
+  const { string, number } = shield.type
+  const message = { text: string, author: shield.type.optional(string) }
+  const notices = new BroadcastChannel({ key: 'notices', schema: { message } })
+  void notices.publish({ text: 'hello' })
+  // @ts-expect-error The schema requires a string.
+  void notices.publish({ text: 1 })
+  // @ts-expect-error The schema must match the declared type.
+  new BroadcastChannel<number>({ key: 'notices', schema: { message: string } })
+  const channel = new Channel({ ack: true, schema: { fromPage: string, fromServer: { id: number } } })
+  expectTypeOf(channel.send({ id: 1 })).toEqualTypeOf<Promise<unknown>>()
+  expectTypeOf(channel.client.send('x')).toEqualTypeOf<Promise<unknown>>()
+  // @ts-expect-error The page sends strings.
+  void channel.client.send(1)
+  // @ts-expect-error The server sends a numeric id.
+  void channel.send({ id: 'x' })
+  // @ts-expect-error A function's schema must fit its message.
+  new Channel<(text: string) => boolean>({ schema: { fromPage: number } })
 }

@@ -1,15 +1,21 @@
 export { generateShields }
 
+import type MagicString from 'magic-string'
 import { assertWarning } from '../../../../utils/assert.js'
 import type { App } from './compiler/Compiler.js'
 import type { TelefuncFile } from './compiler/readTypes.js'
 import { makeTable } from './makeTable.js'
 
-async function generateShields(file: TelefuncFile) {
+async function generateShields(file: TelefuncFile, code?: MagicString) {
   const typescript = await startTypeScript(file.app)
   if (!typescript) return undefined
-  const types = await typescript.readTypes(file)
-  const { entries, telefunctions } = makeTable(types)
+  const types = await typescript.readTypes(file, code?.original)
+  const { entries, telefunctions, calls } = makeTable(types)
+  for (const { method, start, end, ref, name, optionalDot } of calls) {
+    code?.appendRight(start, `__telefunc.${method}(${ref}, ${JSON.stringify(name)}, `)
+    code?.appendLeft(end, ')')
+    if (optionalDot !== undefined) code?.appendLeft(optionalDot, '?')
+  }
   return { json: JSON.stringify(entries), refs: Object.fromEntries(telefunctions) }
 }
 

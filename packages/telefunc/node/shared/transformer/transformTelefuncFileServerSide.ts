@@ -1,6 +1,7 @@
-export { transformTelefuncFileServerSide }
+export { transformTelefuncFileServerSide, prepareTelefuncFile }
 
 import type MagicString from 'magic-string'
+import type { FileTypes } from '../../server/shield/telefunction.js'
 import type { ExportDefaultDeclaration, ImportDeclaration, Program } from 'oxc-parser'
 import { getExportList, getNames } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
@@ -16,37 +17,47 @@ const DEFAULT_NAME = '__telefunc_default'
 type ServerOptions = {
   root: string
   isDev: boolean
-  source?: string
+  prepared?: Prepared
   shield?: typeof config.shield
   extensions?: Extensions
   /** Tell the bundler which other files to watch or include in its cache key. */
   addDependencies?: (files: string[]) => void
 }
 
-/** Exports each telefunction with its check. */
-async function transformTelefuncFileServerSide(src: string, id: string, options: ServerOptions) {
+type Prepared = { source: string; types?: FileTypes | false; hasCalls: boolean }
+
+/** Only the pre-hook sees TypeScript call offsets. */
+async function prepareTelefuncFile(code: MagicString, id: string, options: ServerOptions): Promise<Prepared> {
   const { root, isDev, shield, extensions, addDependencies } = options
-  const telefuncFilePath = toFileKey(id, root)
-  let types
+  let types: Prepared['types']
   if (!isShieldEnabled(isDev, shield)) types = false
   else if (isTypeScriptFile(id)) {
     const app = { root, extensions: (extensions ?? getExtensions(root)).server }
-    types = await generateShields({ telefuncFile: id, app, addDependencies })
+    types = await generateShields({ telefuncFile: id, app, addDependencies }, code)
   }
+  return { source: code.original, types, hasCalls: code.hasChanged() }
+}
 
+/** Exports each telefunction with its check. */
+async function transformTelefuncFileServerSide(src: string, id: string, options: ServerOptions) {
+  const { root, prepared } = options
+  const telefuncFilePath = toFileKey(id, root)
+  const { magicString, getMagicStringResult } = getMagicString(src, id)
+  const { source, types, hasCalls } = prepared ?? (await prepareTelefuncFile(magicString, id, options))
   const { body } = parseModule(src, id).program
   let exports = getExportList(src, id, body)
   // A compiler can add exports of its own to the server module.
-  if (options.source !== undefined && options.source !== src) {
-    const names = new Set(getExportList(options.source, id).map(({ exportName }) => exportName))
+  if (source !== src) {
+    const names = new Set(getExportList(source, id).map(({ exportName }) => exportName))
     exports = exports.filter(({ exportName }) => names.has(exportName))
   }
-  const { magicString, getMagicStringResult } = getMagicString(src, id)
   makeAssignable(body, new Set(exports.map(({ localName }) => localName)), magicString)
-  // At the end, it moves no line of the app. The app's calls run after it, those within the file too.
   const telefuncFile = JSON.stringify({ telefuncFilePath, appRootDir: root, types })
   magicString.append('\nimport { __decorateTelefunction } from "telefunc";')
-  magicString.append(`const __telefunc = __decorateTelefunction(${telefuncFile});`)
+  const init = `const __telefunc = __decorateTelefunction(${telefuncFile});`
+  // A call can run at the top level, before any of the exports are decorated.
+  if (hasCalls) magicString.prepend(init)
+  else magicString.append(init)
   for (const { exportName, localName } of exports) {
     const name = localName ?? DEFAULT_NAME
     magicString.append(`${name} = __telefunc(${JSON.stringify(exportName)}, ${name});`)

@@ -1,4 +1,4 @@
-export { telefunctionShields, getTelefunctionType, checkArguments }
+export { telefunctionShields, getShieldedType, checkArguments }
 export type { Shield, FileTypes }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -27,7 +27,7 @@ const { telefunctionShields } = getGlobalObject('shield/telefunction.ts', {
 })
 const tables = new WeakMap<FileTypes, TypeTable>()
 
-function getTelefunctionType({ types, ref }: Shield) {
+function getShieldedType({ types, ref }: Pick<Shield, 'types' | 'ref'>) {
   if (!types || ref === undefined || !isShieldEnabled()) return undefined
   return getOrCreate(tables, types, () => new TypeTable(types.json)).getShielded(ref)
 }

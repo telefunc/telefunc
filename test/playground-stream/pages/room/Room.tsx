@@ -1,7 +1,7 @@
 export { Room }
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
-import { abort, close, withContext } from 'telefunc/client'
+import { abort, close, ShieldValidationError, withContext } from 'telefunc/client'
 import { endOf } from '../endOf'
 import { keepReachable } from '../keepReachable'
 import {
@@ -715,6 +715,11 @@ function Room() {
         const inbox: unknown[] = []
         peer.listen((data) => inbox.push(data))
 
+        // @ts-expect-error The schema requires a string.
+        const issues = await me.publish(42).catch((err: unknown) => {
+          if (err instanceof ShieldValidationError) return err.issues.length
+          throw err
+        })
         const publishError = await refusalOf(me.publish('forbidden'))
         const trackError = await refusalOf(me.publish('forbidden', { track: 'cursor' }))
         const sendError = await refusalOf(me.send(peer.id, 'forbidden'))
@@ -746,6 +751,7 @@ function Room() {
             result: {
               joinError,
               joinMetaError,
+              issues,
               publishError,
               trackError,
               sendError,
@@ -766,11 +772,13 @@ function Room() {
 
       {scenario('shield', null, 'Shielded publish', async () => {
         const roomId = `e2e-shield:${crypto.randomUUID()}`
-        const { room, guest } = await onCreateTypedRoom(roomId)
-        const change = { name: 'Renamed', id: 'another' }
+        const { room, guest, roomMetaRefused } = await onCreateTypedRoom(roomId)
+        const change = { name: 'Renamed', extra: 'undeclared' }
         await guest.updateMeta(change)
         // @ts-expect-error The meta has no `name`.
         const joinBadError = await refusalName(room.join())
+        const scoreError = await refusalName(guest.updateMeta({ score: NaN }))
+        const guestBadError = await refusalName(guest.publish({ kind: 'chat' }))
         const me = await room.join({ meta: { name: 'A' } })
         const metaBadError = await refusalName(me.updateMeta({ name: undefined }))
         const received: string[] = []
@@ -807,7 +815,10 @@ function Room() {
           return {
             result: {
               guest: guest.meta,
+              roomMetaRefused,
               joinBadError,
+              scoreError,
+              guestBadError,
               metaBadError,
               okAck,
               badError,

@@ -13,6 +13,7 @@ export type {
   AbortReasonLimit,
   ChannelBase,
   ChannelShield,
+  MessageSchema,
   ClientChannel,
   ChannelCloseCallback,
   ChannelCloseOptions,
@@ -36,6 +37,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { toError } from '../../utils/toError.js'
+import type { SchemaFor, ShieldArg } from '../../node/server/shield/schema/StandardSchema.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
 import type { Listeners, Registration } from '../../utils/Listeners.js'
@@ -44,6 +46,10 @@ import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 
 type ChannelData<T> = [T] extends [never] ? never : T extends (data: infer D) => any ? D : T
 type ChannelAck<T> = [T] extends [never] ? never : T extends (data: any) => infer R ? Awaited<R> : unknown
+
+// Infer a field map directly from T, and check a function's schema against its message.
+type MessageSchema<T> = (SchemaFor<T> | ShieldArg) & SchemaFor<ChannelData<T>>
+
 /** Metadata delivered to broadcast subscribers alongside each message. */
 type ChannelPublishInfo = {
   key: string
@@ -304,13 +310,15 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   abort(abortValue: unknown, message?: string): void
 }
 
-/** Validates client messages (`data`) and client acknowledgements of server sends (`ack`).
+/** The message and the answer sent by the page (`data`, `ack`) and by the server (`serverMessage`, `serverAck`).
  * https://telefunc.com/channel#typescript
  */
 type ChannelShield<ClientToServer, ServerToClient> = {
   readonly [TELEFUNC_SHIELDS]: {
     data: ChannelData<ClientToServer>
     ack: ChannelAck<ServerToClient>
+    serverMessage: ChannelData<ServerToClient>
+    serverAck: ChannelAck<ClientToServer>
   }
 }
 

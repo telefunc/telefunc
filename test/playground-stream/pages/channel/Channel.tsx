@@ -195,6 +195,7 @@ type ChannelState = {
   noListenerAckServerErr: string | null
   noListenerAckClientErr: string | null
   /** A1: client.send(valid) without ack — server receives. */
+  serverRefused: boolean | null
   shieldClientSendNoAckReceived: string[] | null
   /** A2: client.send(invalid) without ack — silently dropped; client send didn't throw. */
   shieldClientSendNoAckInvalidReceived: string[] | null
@@ -295,6 +296,7 @@ const initialState: ChannelState = {
   noListenerAckServerChannelId: null,
   noListenerAckServerErr: null,
   noListenerAckClientErr: null,
+  serverRefused: null,
   shieldClientSendNoAckReceived: null,
   shieldClientSendNoAckInvalidReceived: null,
   shieldClientSendNoAckInvalidThrew: null,
@@ -1007,7 +1009,8 @@ function ChannelDemo() {
 
     // ── A1/A2/B1/B2 — client sends, server validates incoming data ────────────
     {
-      const { channel, getReceived } = await openChannel(onChannelShieldClient)
+      const { channel, getReceived, serverRefused } = await openChannel(onChannelShieldClient)
+      setChannelState((s) => ({ ...s, serverRefused }))
       await channel.opened
 
       // A1: valid no-ack — server listener should receive.

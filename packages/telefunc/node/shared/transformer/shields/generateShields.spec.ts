@@ -50,16 +50,29 @@ for (const [i, example] of examples.entries()) {
   })
 }
 
-it('checks what a page sends to a value of a package, without its undeclared fields', async () => {
+it('checks what a page or the server sends to a value of a package', async () => {
   write(
     'marker.telefunc.ts',
     `import type { TELEFUNC_SHIELDS } from '../node/shared/transformer/shields/compiler/shieldKey.js'
+import { CHECKED_BY_TYPES, type ValueShield } from 'telefunc/__internal'
 type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }
 type Data = { user: User; roles?: Map<string, { name: string }> }
-type Doc = { readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never } }
+class Doc<T = Data> {
+  declare static readonly [TELEFUNC_SHIELDS]: {}
+  declare static readonly [CHECKED_BY_TYPES]?: ValueShield
+  static open<T = Data>() { return new Doc<T>(this[CHECKED_BY_TYPES]) }
+  declare readonly [TELEFUNC_SHIELDS]: { data: T; ack: void; empty: never }
+  constructor(readonly types?: ValueShield) {}
+}
+export async function onOpen() { return Doc.open().types?.check('data', {}) }
+export async function onGeneric<T extends object>() { return Doc.open<T & Data>().types }
 export async function onCall(doc: Doc) {}`,
   )
-  const { onCall } = await load('marker.telefunc.ts')
+  const { onCall, onOpen, onGeneric } = await load('marker.telefunc.ts')
+  const generic = await onGeneric()
+  expect(generic?.has('data')).toBe(false)
+  expect(generic?.has('ack')).toBe(true)
+  await expect(onOpen()).rejects.toThrow(ShieldValidationError)
   const doc = {}
   const valueShield = new ValueShield(telefuncId)
   await checkCall({ telefunction: onCall, args: [doc], telefuncId, shields: new Map([[doc, valueShield]]) })

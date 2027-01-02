@@ -194,6 +194,11 @@ async function onShieldSubjectArg(input$: Subject<string>) {
   })
   return {
     getReceived: async () => received,
+    send: () => {
+      // @ts-expect-error The server drops this emission and sends the next one.
+      input$.next(42)
+      input$.next('reply')
+    },
   }
 }
 

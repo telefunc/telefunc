@@ -1,7 +1,8 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish, MemberActor }
 
-import { Abort, type ValueShield } from 'telefunc'
+import { Abort } from 'telefunc'
+import type { RoomChecks } from './RoomChecks.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { CommitOptions, CommitTarget, LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -80,7 +81,7 @@ type RoomWritesOptions = {
   claim: string | null
 }
 
-type Writer = { actor: 'server' } | { actor: 'page'; shield: ValueShield }
+type Writer = { actor: Actor; checks: RoomChecks }
 type TextPublish = Writer & { from: string; data: unknown; retain: boolean | undefined }
 
 /** A binary frame to publish: `frame` is `framed` decoded, and `message` what its rule
@@ -93,7 +94,7 @@ type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: 
 
 type MemberActor = Writer & { id: string }
 
-type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
+type PublishInput = TextPublish | FramedPublish
 
 /** A member's writes through one handle: a page's passes its rule, then each carries its sender's
  *  stamp, commits its cells with its event in one exchange, then runs its after-hook. */
@@ -137,13 +138,14 @@ class RoomWrites {
     const rule = pageRule(this.owner, 'meta', member.actor)
     const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
     return this.inCallOrder(turn, async (_, admitted) => {
-      if (member.actor === 'page') {
+      if (rule || member.checks.checksMeta) {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
-        const checked = member.shield.check('meta', proposed)
-        if (checked !== proposed) write = declaredOnly(write, checked)
-        if (rule) await rule(sender, metaAfter(sender.meta, write))
+        const checked = await member.checks.meta(member.actor, proposed)
+        // A schema or a change of union member can remove fields outside the patch.
+        if (checked !== proposed) write = { replace: checked }
+        if (rule) await rule(sender, checked)
       }
       admitted()
       const args = { id, write, claims: this.claims }
@@ -153,53 +155,29 @@ class RoomWrites {
     })
   }
 
-  async publishText(publish: TextPublish): Promise<ChannelPublishAck> {
-    let { data } = publish
-    if (publish.actor === 'page') data = publish.shield.check('data', data)
-    return await this.publish({ kind: 'text', ...publish, data })
-  }
-
-  /** Receivers trust the frame's sender id, which every caller checked is the publisher's. */
-  async publishBinaryFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    const { frame } = publish
-    let { message, framed } = publish
-    if (publish.actor === 'page' && frame.text) {
-      message = publish.shield.check('data', message)
-      if (message !== publish.message) {
-        const { from, track, meta, retain, lossy } = frame
-        framed = encodeMessageFrame(from, message, {
-          track: publicTrack(track),
-          meta: meta ?? undefined,
-          retain,
-          lossy,
-        })
-      }
-    }
-    return await this.publish({ kind: 'framed', ...publish, message, framed })
-  }
-
   /** One call: the page's rule, a binary track's admission, then the commit; the
    *  after-hook runs once it answered. */
-  private async publish(input: PublishInput): Promise<ChannelPublishAck> {
-    const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
+  async publish(input: PublishInput): Promise<ChannelPublishAck> {
+    let { from, message, retain, lossy, lane, key, track } = publishedAs(input)
     const store = getRoomPlane().call()
     const rule = pageRule(this.owner, 'publish', input.actor)
     const { sender, commit } = await this.inCallOrder(
       { key, id: from, hasRule: rule !== null },
       async (sent, admitted) => {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+        if (hasKey(input, 'data') || input.frame.text) message = input.checks.message(input.actor, message)
         const sender = this.memberSender(from)
         const stamp = this.stampedSender(from, sender)
         if (rule) await rule(sender, message, { track })
         admitted()
         let payload: Uint8Array
-        if (input.kind === 'text') {
+        if (hasKey(input, 'data')) {
           const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
           payload = encodeRoomRecord(envelope)
         } else {
           const admission = this.replica.admitTrack(from, input.frame.track)
           if (admission !== null) await admission
-          payload = input.framed
+          payload = checkedFrame(input, message)
         }
         const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
         const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
@@ -445,9 +423,16 @@ class RoomWrites {
   }
 }
 
+function checkedFrame(input: FramedPublish, message: unknown): Uint8Array {
+  if (!input.frame.text) return input.framed
+  if (!input.checks.schema.message && message === input.message) return input.framed
+  const { from, track, meta, retain, lossy } = input.frame
+  return encodeMessageFrame(from, message, { track: publicTrack(track), meta: meta ?? undefined, retain, lossy })
+}
+
 /** What `input` publishes and where: its lane, and the key its publishes keep call order by. */
 function publishedAs(input: PublishInput) {
-  if (input.kind === 'text') {
+  if (hasKey(input, 'data')) {
     const { from, data, retain } = input
     return { from, message: data, retain: retain === true, lossy: false, lane: SEMANTIC_LANE, key: from, track: null }
   }
@@ -484,17 +469,6 @@ function dmAckFrame(store: RoomStore, lane: LaneId, envelope: RoomDmAckEnvelope)
     }
     return encodeRoomRecord(overflow)
   }
-}
-
-/** `write` without the fields that the room's type doesn't declare. `checked` is the whole meta after it, without them. */
-function declaredOnly(write: MemberMetaWrite, checked: ParticipantMeta): MemberMetaWrite {
-  if (hasKey(write, 'replace')) return { replace: checked }
-  const merge: ParticipantMeta = {}
-  for (const [key, value] of Object.entries(write.merge)) {
-    if (value === undefined) merge[key] = undefined
-    else if (Object.hasOwn(checked, key)) merge[key] = checked[key]
-  }
-  return { merge }
 }
 
 async function runAfterHook(hook: () => unknown): Promise<void> {

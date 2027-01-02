@@ -65,6 +65,7 @@ type BinaryResult = {
 }
 
 type GuardResult = {
+  issues: number
   joinError: string | null
   joinMetaError: string | null
   publishError: string | null
@@ -254,6 +255,7 @@ function testRoomGuard() {
     'guard',
     'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
+      expect(result.issues).toBe(1)
       expect(result.joinError).toBe('blocked join of Banned')
       expect(result.leaveCause).toBe('Abort("blocked join of Banned")')
       const { joinMetaError, publishError, trackError, sendError, metaError } = result
@@ -702,8 +704,11 @@ function testRoom(lane: LaneView) {
   testRoomGuard()
   testRoomScenario<{
     guest: object
+    roomMetaRefused: boolean
     okAck: boolean
     joinBadError: string | null
+    scoreError: string | null
+    guestBadError: string | null
     metaBadError: string | null
     badError: string | null
     trackBadError: string | null
@@ -713,7 +718,10 @@ function testRoom(lane: LaneView) {
   }>('shield', 'room: the declared types are shielded at runtime', (r) => {
     expect(r.guest).deep.equal({ name: 'Renamed', id: 'u1' })
     expect(r.okAck).toBe(true)
+    expect(r.roomMetaRefused).toBe(true)
     expect(r.joinBadError).toBe('ShieldValidationError')
+    expect(r.scoreError).toBe('ShieldValidationError')
+    expect(r.guestBadError).toBe('ShieldValidationError')
     expect(r.metaBadError).toBe('ShieldValidationError')
     // The generated shield rejects malformed ingress through the publish promise.
     expect(r.badError).toBe('ShieldValidationError')

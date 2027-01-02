@@ -1,5 +1,5 @@
 export { Room }
-export type { NormalizedRoomOptions }
+export type { NormalizedRoomOptions, RoomOpening }
 
 import type {
   GetOrCreateOptions,
@@ -14,6 +14,7 @@ import type {
   RemoteParticipant,
   Room as RoomInstance,
   RoomGetOptions,
+  RoomSchema,
   RoomInfo,
   RoomMeta,
   RoomOptions,
@@ -26,7 +27,8 @@ import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
-import { isObject, markHandled } from 'telefunc/__internal'
+import type { CheckedByTypes, SchemaOptions, SchemaValue, TELEFUNC_SHIELDS, ValueShield } from 'telefunc/__internal'
+import { checkMessage, ownSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -49,6 +51,7 @@ type Room<
 > = RoomInstance<M, P, Pub, Pres>
 
 type RoomStatic = {
+  readonly [TELEFUNC_SHIELDS]?: {}
   create: typeof create
   get: typeof get
   getOrCreate: typeof getOrCreate
@@ -75,20 +78,20 @@ function withStatics<T>(call: (statics: Statics) => Promise<T>): Promise<T> {
   return loadRoomServer().then(({ roomStatics }) => call(roomStatics))
 }
 
-// Each static takes its arguments at the call, before Room's server code may load: what
-// the caller changes later changes nothing, and an argument that can't be taken rejects
-// the call. The overloads give a room the M, P and Pub its caller declares, which nothing
-// stored carries: as `Broadcast.subscribe<U>()` gives a parsed payload the `U` its caller
-// declares (core's `ServerBroadcast.ts`).
+// Take the arguments at the call, before Room's server code loads or the caller can change them.
 
 function create<
   M extends RoomMeta = RoomMeta,
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, ...args: OptionsArgument<RoomOptions<M>>): Promise<Room<M, P, Pub, Pres>>
-async function create(id: string, options?: RoomOptions): Promise<Room> {
-  const normalized = normalizeRoomOptions(options)
+  S extends RoomSchema = {},
+>(
+  id: string,
+  ...args: OptionsArgument<RoomOptions<M> & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> }>
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>>>
+async function create(this: CheckedByTypes | undefined, id: string, options?: RoomOptions): Promise<Room> {
+  const normalized = normalizeRoomOptions(options, this?.[CHECKED_BY_TYPES])
   return await withStatics((statics) => statics.create(id, normalized))
 }
 
@@ -97,11 +100,17 @@ function get<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres> | null>
-async function get(id: string, options?: RoomGetOptions): Promise<Room | null> {
-  assertKnownOptions(options, ['tail'], 'Room.get()')
+  S extends RoomSchema = {},
+>(
+  id: string,
+  options?: RoomGetOptions & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> },
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>> | null>
+async function get(this: CheckedByTypes | undefined, id: string, options?: RoomGetOptions): Promise<Room | null> {
+  assertKnownOptions(options, ['tail', 'schema'], 'Room.get()')
   const tail = options?.tail === true
-  return await withStatics((statics) => statics.get(id, tail))
+  const schema = roomSchema(options?.schema)
+  const types = this?.[CHECKED_BY_TYPES]
+  return await withStatics((statics) => statics.get(id, { tail, schema, types }))
 }
 
 function getOrCreate<
@@ -109,10 +118,14 @@ function getOrCreate<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, ...args: OptionsArgument<GetOrCreateOptions<M>>): Promise<Room<M, P, Pub, Pres>>
-async function getOrCreate(id: string, options?: GetOrCreateOptions): Promise<Room> {
+  S extends RoomSchema = {},
+>(
+  id: string,
+  ...args: OptionsArgument<GetOrCreateOptions<M> & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> }>
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>>>
+async function getOrCreate(this: CheckedByTypes | undefined, id: string, options?: GetOrCreateOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
-  const normalized = normalizeRoomOptions(roomOptions)
+  const normalized = normalizeRoomOptions(roomOptions, this?.[CHECKED_BY_TYPES])
   return await withStatics((statics) => statics.getOrCreate(id, normalized, tail === true))
 }
 
@@ -128,9 +141,10 @@ function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres e
   room: Room<any, P, Pub, Pres> | string,
   ...args: OptionsArgument<JoinOptions<P>>
 ): Promise<LocalParticipant<P, Pub, Pres>>
-async function join(room: RoomOrId, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
+async function join(this: CheckedByTypes | undefined, room: RoomOrId, options?: JoinOptions | UniqueJoinOptions) {
   const normalized = normalizeJoinOptions(options)
-  return await withStatics((statics) => statics.join(roomIdOf(room), normalized))
+  const types = this?.[CHECKED_BY_TYPES]
+  return await withStatics((statics) => statics.join(room, normalized, types))
 }
 
 function list<M extends RoomMeta = RoomMeta>(options?: { prefix?: string }): Promise<RoomInfo<M>[]>
@@ -143,6 +157,16 @@ async function list(options?: { prefix?: string }): Promise<RoomInfo[]> {
   assertKnownOptions(options, ['prefix'], 'Room.list()')
   const prefix = options?.prefix ?? ''
   return await withStatics((statics) => statics.list(prefix))
+}
+
+async function setMeta(room: RoomOrId, meta: RoomMeta) {
+  const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
+  await withStatics((statics) => statics.setMeta(room, owned))
+}
+
+async function updateMeta(room: RoomOrId, meta: RoomMeta) {
+  const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
+  await withStatics((statics) => statics.updateMeta(room, owned))
 }
 
 async function removeParticipant(room: RoomOrId, target: ParticipantRef & { reason?: unknown }): Promise<void> {
@@ -163,7 +187,7 @@ async function publishOwned(room: RoomOrId, data: unknown): Promise<RoomSendRece
   // Loaded, the server code encodes the message at the call.
   let message = data
   if (loadedRoomServer() === undefined) message = ownMessage(data)
-  return await withStatics((statics) => statics.publish(roomIdOf(room), message))
+  return await withStatics((statics) => statics.publish(room, message))
 }
 
 /** One receipt for `{ id }`; for `{ identity }`, one per tab it reached,
@@ -222,18 +246,21 @@ function host<
 >(
   room: Room<M, P, Pub, Pres>,
   run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<Partial<H>, Pub, Pres>) => StopHost | Promise<StopHost>,
-): Promise<RemoteParticipant<Partial<H>, Pub, Pres>>
+): Promise<RemoteParticipant<Partial<H>, Pub, Pres> & { readonly [TELEFUNC_SHIELDS]: { meta: Partial<H> } }>
 async function host(
+  this: CheckedByTypes | undefined,
   room: Room,
   run: (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>,
 ): Promise<RemoteParticipant> {
-  return await withStatics((statics) => statics.host(room, run))
+  const types = this?.[CHECKED_BY_TYPES]
+  return await withStatics((statics) => statics.host(room, run, types))
 }
 
-type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
-function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomOptions {
+type RoomOpening = { schema?: RoomSchema; types?: ValueShield }
+type NormalizedRoomOptions = RoomOpening & { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
+function normalizeRoomOptions(options: RoomOptions | undefined, types?: ValueShield): NormalizedRoomOptions {
   assertUsage(options === undefined || isObject(options), 'Room options should be an object')
-  assertKnownOptions(options, ['meta', 'emptyTimeout', 'departureTimeout'], 'Room')
+  assertKnownOptions(options, ['meta', 'emptyTimeout', 'departureTimeout', 'schema'], 'Room')
   const meta = options?.meta ?? {}
   assertUsage(isRecord(meta), 'options.meta should be an object')
   const defaults = getRoomConfig()
@@ -241,7 +268,12 @@ function normalizeRoomOptions(options: RoomOptions | undefined): NormalizedRoomO
   const departureTimeout = options?.departureTimeout ?? defaults.departureTimeout
   assertRoomTimeout(emptyTimeout, 'options.emptyTimeout')
   assertRoomTimeout(departureTimeout, 'options.departureTimeout')
-  return { meta: ownMetadata(meta), emptyTimeout, departureTimeout }
+  const checked = checkMessage('server', types, 'roomMeta', meta)
+  return { meta: ownMetadata(checked), emptyTimeout, departureTimeout, schema: roomSchema(options?.schema), types }
+}
+
+function roomSchema(schema?: RoomSchema) {
+  return ownSchema(schema, 'Room', ['message', 'presence', 'meta'])
 }
 
 /** Room's statics, each loading Room's server code on its first call; `allow`, which only
@@ -252,14 +284,8 @@ const Room: RoomStatic = {
   getOrCreate,
   join,
   list,
-  setMeta: async (room, meta) => {
-    const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
-    await withStatics((statics) => statics.setMeta(roomIdOf(room), owned))
-  },
-  updateMeta: async (room, meta) => {
-    const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
-    await withStatics((statics) => statics.updateMeta(roomIdOf(room), owned))
-  },
+  setMeta: (room, meta) => markHandled(setMeta(room, meta)),
+  updateMeta: (room, meta) => markHandled(updateMeta(room, meta)),
   close: async (room) => withStatics((statics) => statics.close(roomIdOf(room))),
   removeParticipant,
   publish,

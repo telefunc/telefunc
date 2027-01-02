@@ -2,6 +2,7 @@ export { Broadcast, BroadcastChannel, ServerBroadcast }
 
 import type {
   ChannelData,
+  MessageSchema,
   ChannelPublishAck,
   BroadcastBinaryListener,
   BroadcastListener,
@@ -21,6 +22,9 @@ import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '.
 import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
+import { checkMessage, rejectValidationError } from '../../../node/server/shield/checkMessage.js'
+import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
+import type { SchemaValue } from '../../../node/server/shield/schema/StandardSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
@@ -45,17 +49,11 @@ assertIsNotBrowser()
 
 class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly [SERVER_BROADCAST_BRAND] = true
-  /** @see ChannelShield in ../channel/channel.ts — broadcast only validates incoming
-   *  publishes from clients (the `data` direction). The `ack` slot is unused: publish
-   *  receipts are server-generated, not client-supplied. */
-  declare readonly [TELEFUNC_SHIELDS]: {
-    data: ChannelData<T>
-    ack: unknown
-  }
+  declare readonly [TELEFUNC_SHIELDS]: BroadcastChannel<T>[typeof TELEFUNC_SHIELDS]
   readonly key: string
   /** @internal Its channel to the page it is returned to. */
   readonly _end: ServerBroadcastEnd
-  /** @internal Checks what its page publishes (`data`). */
+  /** @internal Checks publishes by the server and its page. */
   _shield: ValueShield | undefined
 
   private readonly subscribers: BroadcastListeners<T> = {
@@ -70,7 +68,10 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
    *  take a binary one's place. */
   private readonly streams: Record<BroadcastKind, string>
 
+  private readonly message?: MessageSchema<unknown>
+
   constructor(opts: BroadcastChannelOptions) {
+    this.message = ownSchema(opts.schema, 'BroadcastChannel', ['message'])?.message
     const { key } = opts
     assertBroadcastKey(key)
     this.key = key
@@ -138,7 +139,12 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   }
 
   publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck> {
-    return this.publishTracked('text', textPayload(stringifyValue(data, 'publish'), options?.lossy))
+    try {
+      const checked = checkMessage('server', this._shield, 'data', data, this.message)
+      return this.publishTracked('text', textPayload(stringifyValue(checked, 'publish'), options?.lossy))
+    } catch (error) {
+      return rejectValidationError(error)
+    }
   }
 
   /** In effect once its backend delivers what any server publishes to the key. */
@@ -298,10 +304,10 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
 
   /** @internal Without a type, the page's payload is parsed here only if it may hold what no server takes. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._shield?.has('data')) {
+    if (this.message || this._shield?.has('data')) {
       const data = parsePeerText(serialized)
-      const checked = this._shield.check('data', data)
-      if (checked !== data) serialized = stringifyValue(checked, 'publish')
+      const checked = checkMessage('page', this._shield, 'data', data, this.message)
+      if (this.message || checked !== data) serialized = stringifyValue(checked, 'publish')
     } else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }
@@ -354,7 +360,6 @@ type BroadcastChannel<T = unknown> = {
   >
   readonly [TELEFUNC_SHIELDS]: {
     data: ChannelData<T>
-    ack: unknown
   }
   /** Serializes `data` as JSON: bytes go through `publishBinary()`. */
   publish(data: ChannelData<T>, options?: BroadcastPublishOptions): Promise<ChannelPublishAck>
@@ -406,12 +411,14 @@ function assertPublishFitsPage(payload: string | Uint8Array): void {
   }
 }
 
-type BroadcastChannelOptions = {
+type BroadcastChannelOptions<T = unknown, S = unknown> = {
   key: string
+  /** A synchronous schema for messages published by the server or the page. */
+  schema?: { message: MessageSchema<T> & S }
 }
 
 const BroadcastChannel = ServerBroadcast as {
-  new <T = unknown>(opts: BroadcastChannelOptions): BroadcastChannel<T>
+  new <T = unknown, S = unknown>(opts: BroadcastChannelOptions<T, S>): BroadcastChannel<SchemaValue<T, S>>
 }
 
 const globalObject = getGlobalObject('wire-protocol/channel/server/ServerBroadcast.ts', {

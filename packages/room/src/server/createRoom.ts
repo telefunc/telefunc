@@ -4,7 +4,6 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import type { HeadExpectation, HeadNext, RoomHead } from '../backend/contract.js'
 import type { RoomConfigRecord, RoomIncarnation } from './common/protocol.js'
 import { encodeRoomRecord } from './lanes/lanes.js'
-import type { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
 import { metaEntriesAt } from '../shared/RoomMetaState.js'
 import { EXCHANGE_CONFLICT, retryCompareExchange } from './store/retryCompareExchange.js'
@@ -18,7 +17,7 @@ import type { NormalizedRoomOptions } from './lazyRoom.js'
 // head that changed under the exchange sends it back to the read. Then it lists
 // the room. They run in one async attempt.
 
-type TryCreateRoomResult = { kind: 'created'; room: ServerRoom } | Refusal
+type TryCreateRoomResult = { kind: 'created'; replica: RoomReplica } | Refusal
 /** `head`: the open head it found. */
 type Refusal = { kind: 'exists'; head: RoomHead } | { kind: 'closing' }
 
@@ -59,7 +58,7 @@ async function tryCreateRoom(
     if (lapsedInc !== undefined) await store.dropIncarnation(id, lapsedInc)
     await listRoom(store, incarnation, result.head.expiresAt)
     sweepLapsedRoomsSoon()
-    return { kind: 'created', room: seededRoom(id, created) }
+    return { kind: 'created', replica: seededReplica(id, created) }
   })
 }
 
@@ -88,7 +87,7 @@ function refusalOrRetry(conflicting: RoomHead | null): Refusal | typeof EXCHANGE
 }
 
 /** This process's view of the new incarnation: its meta at seq 0, no members. */
-function seededRoom(id: string, created: RoomConfigRecord): ServerRoom {
+function seededReplica(id: string, created: RoomConfigRecord): RoomReplica {
   const meta = { entries: metaEntriesAt(created.meta, 0), seq: 0 }
-  return RoomReplica.seeded(id, created, meta, []).handle()
+  return RoomReplica.seeded(id, created, meta, [])
 }

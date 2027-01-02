@@ -10,7 +10,7 @@ import { getServerConfig } from '../serverConfig.js'
 import type { StandardSchemaV1 } from './schema/StandardSchema.js'
 import { type Issue, pathKey } from './schema/validateArguments.js'
 
-/** Only issues from a schema passed to `shield()` reach the caller. */
+/** Only issues from an explicit schema reach the caller. */
 class ShieldRefusal extends ShieldValidationError {
   constructor(issues?: ShieldIssue[]) {
     super(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`, issues)
@@ -26,11 +26,11 @@ type Refused = {
   issues: readonly Issue[]
 }
 
-function logRefusal(telefuncId: TelefuncId, { subject, value, issues }: Refused): void {
+function logRefusal(telefuncId: TelefuncId | undefined, { subject, value, issues }: Refused): void {
   if (!isLogged()) return
-  const parts = [
-    `${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${formatTelefuncId(telefuncId)} refused ${subject}: ${formatIssues(issues)}.`,
-  ]
+  let source = 'Telefunc'
+  if (telefuncId) source = formatTelefuncId(telefuncId)
+  const parts = [`${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${source} refused ${subject}: ${formatIssues(issues)}.`]
   // It can hold secrets, such as a password
   if (!isProduction()) parts.push(`Received: \`${formatValue(value)}\`.`)
   console.error(parts.join(' '))

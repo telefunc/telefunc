@@ -1,5 +1,6 @@
 export { ServerRoom, roomOf }
 
+import { CHECKED_BY_TYPES, type ValueShield } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertKnownOptions } from '../shared/arguments.js'
@@ -22,6 +23,7 @@ const SERVER_ROOM_BRAND: unique symbol = Symbol.for('telefunc.ServerRoom')
  *  the work, which Room's own code is given instead. */
 class ServerRoom extends RoomView implements Room {
   readonly [SERVER_ROOM_BRAND] = true
+  declare readonly [CHECKED_BY_TYPES]?: ValueShield
   private readonly handle: RoomHandle
 
   constructor(options: RoomHandleOptions) {
@@ -49,7 +51,7 @@ class ServerRoom extends RoomView implements Room {
   join(options: UniqueJoinOptions): Promise<LocalParticipant | null>
   join(options?: JoinOptions): Promise<LocalParticipant>
   join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
-    return this.handle.join(options)
+    return this.handle.join(options, this[CHECKED_BY_TYPES])
   }
 
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant[] {

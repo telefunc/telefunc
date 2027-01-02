@@ -18,7 +18,7 @@ export type NamedTypes = Telefunc.ShieldTypeMap & {
   blob: Blob
   readableStream: ReadableStream
   function: Function
-  channel: ClientChannel<any, any>
+  channel: ClientChannel<any, any, boolean>
   broadcast: BroadcastChannel<any>
   array: readonly any[]
   map: ReadonlyMap<any, any>

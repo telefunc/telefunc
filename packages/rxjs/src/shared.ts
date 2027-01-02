@@ -65,7 +65,9 @@ function joinSubject(channel: SubjectChannel, shield?: ValueShield) {
         received = NOTHING
         return
       }
-      if (!channel.isClosed) channel.send({ t: MSG.NEXT, v })
+      if (channel.isClosed) return
+      const read = readNext(v, shield)
+      if (read) channel.send({ t: MSG.NEXT, v: read.value })
     },
     error(err) {
       if (channel.isClosed) return
@@ -204,7 +206,7 @@ function observed(this: Subject<unknown>) {
 
 // === Observable wiring ===
 
-function wireSourceObservable(observable: Observable<unknown>, channel: ObservableChannel) {
+function wireSourceObservable(observable: Observable<unknown>, channel: ObservableChannel, shield?: ValueShield) {
   const subscriptions = new Map<number, Subscription>()
 
   channel.listen((msg) => {
@@ -215,7 +217,9 @@ function wireSourceObservable(observable: Observable<unknown>, channel: Observab
         if (channel.isClosed || subscriptions.has(id)) break
         const subscription = observable.subscribe({
           next(v) {
-            if (!channel.isClosed) channel.send({ t: MSG.NEXT, id, v })
+            if (channel.isClosed) return
+            const read = readNext(v, shield)
+            if (read) channel.send({ t: MSG.NEXT, id, v: read.value })
           },
           error(err) {
             if (channel.isClosed) return
@@ -286,7 +290,7 @@ function reviveObservable(channel: ObservableChannel, shield?: ValueShield) {
   return { value, unwrapped: true, ...channelEnds(channel) } as const
 }
 
-/** Null where the page sent a value of the wrong type, which is logged: an error would end the subscription. */
+/** Drop a wrong value after logging it. An error would end the subscription. */
 function readNext(value: unknown, shield: ValueShield | undefined): { value: unknown } | null {
   if (!shield) return { value }
   return shield.read('next', value)

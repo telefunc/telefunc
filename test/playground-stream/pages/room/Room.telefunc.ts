@@ -141,9 +141,19 @@ export {
 }
 
 import { Buffer } from 'node:buffer'
-import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug } from 'telefunc'
+import {
+  Abort,
+  Broadcast,
+  BroadcastChannel,
+  config,
+  getContext,
+  getRawContext,
+  isShieldValidationError,
+  onBug,
+  shield,
+} from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
-import { Room, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant, type ParticipantMeta } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
 import { allowAll } from '../../allow-all'
 import { sleep } from '../../sleep'
@@ -286,18 +296,24 @@ async function onGetOrCreateRoomTail(roomId: string) {
 type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
-  const room = await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+  type Member = { name: string; id?: string }
+  type Profile = Member & Record<string, unknown>
+  const room = await Room.create<{ topic: string }, Profile, ChatMsg, { x: number }>(roomId, {
     meta: { topic: 'typed' },
   })
   allowAll(room)
-  // As TypeScript allows, it has a field that the type doesn't declare
   const user = { name: 'Guest', id: 'u1' }
-  return { room, guest: await room.join({ meta: user }) }
+  await Room.updateMeta(room, { topic: 'first' })
+  await Room.updateMeta(room, { topic: 'second' })
+  const roomMetaRefused = await Room.updateMeta(room, { topic: undefined }).then(() => false, isShieldValidationError)
+  const guest: LocalParticipant<Member & { score?: number }> = await room.join({ meta: user })
+  return { room, guest, roomMetaRefused }
 }
 
 /** A ban ends the call. Other refusals leave the room open. */
 async function onOpenGuardedRoom(roomId: string) {
-  const room = present(await Room.get(roomId), 'the room')
+  const schema = { message: shield.type.string }
+  const room = present(await Room.get(roomId, { schema }), 'the room')
   Room.allow(room, {
     join: (member) => {
       if (member.meta.name === 'Banned') throw Abort(`blocked join of ${member.meta.name}`)
@@ -740,7 +756,9 @@ async function onBackgroundErrors(roomId: string) {
   const unhandled: unknown[] = []
   const onUnhandled = (reason: unknown) => void unhandled.push(reason)
   process.on('unhandledRejection', onUnhandled)
-  const room = await Room.create(roomId)
+  const room = await Room.create<{ score: number }>(roomId, { meta: { score: 0 } })
+  void Room.setMeta(room, { score: NaN })
+  void Room.updateMeta(room, { score: NaN })
   room.onJoin(async () => {
     throw new Error('room-listener-bug: async onJoin')
   })
@@ -1276,7 +1294,7 @@ async function onOpenSlowGuardRoom(roomId: string) {
 /** 200 concurrent Room.updateMeta() calls, then 20 concurrent Room.setMeta() calls, and a member's 100 concurrent
  *  updateMeta() and setMeta() calls; returns the room meta and the member's meta as a fresh view reads them. */
 async function onConcurrentMetaWrites(roomId: string) {
-  const me = await Room.join(roomId, { meta: { name: 'Writer', round: -1 } })
+  const me = await Room.join<ParticipantMeta>(roomId, { meta: { name: 'Writer', round: -1 } })
   const keys = Array.from({ length: 200 }, (_, i) => i)
   await Promise.all(keys.map((i) => Room.updateMeta(roomId, { [`k${i}`]: i })))
   const afterAttributes = Object.keys(present(await Room.get(roomId), 'the room').meta)
@@ -1305,7 +1323,7 @@ const replacing = new Map<string, { timer: ReturnType<typeof setInterval>; write
  *  10 ms, each replace overlapping the ones before it, until `onStopReplacingMeta()`. A store slower than that, as
  *  Redis is, gets the next pair only while at most one pair is in flight, so what it queues stays bounded. */
 async function onReplaceMetaInLoop(roomId: string) {
-  const me = await Room.join(roomId, { meta: { name: 'Big', ...bigMeta('a') } })
+  const me = await Room.join<ParticipantMeta>(roomId, { meta: { name: 'Big', ...bigMeta('a') } })
   await Room.setMeta(roomId, bigMeta('a'))
   let round = 0
   let inFlight = 0
@@ -1333,7 +1351,7 @@ async function onStopReplacingMeta(roomId: string) {
 /** A member's `a` meta, set as its write `gen` (a replace from 9 or 99 writes keys one digit longer), read by the room's
  *  roster while `write` commits between the read's first and second page: 'before', 'after', or the keys the read got. */
 async function onReadMetaAcrossWrite(roomId: string, write: 'replace' | 'replace with no keys' | 'merge', gen: number) {
-  const member = await Room.join(roomId, { meta: {} })
+  const member = await Room.join(roomId)
   for (let seq = 1; seq < gen; seq++) await member.updateMeta({ seq })
   await member.setMeta(bigMeta('a'))
   const held = holdCellPages(roomId, 'pm:', 1)

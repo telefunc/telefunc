@@ -18,13 +18,13 @@ export type { StoredRoomMeta, RoomMetaWrite, MemberMetaWrite, MemberMetaCells }
 
 import { hasKey } from '../../shared/hasKey.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { getOrCreate } from 'telefunc/__internal'
+import { checkMessage, getOrCreate, type ValueShield } from 'telefunc/__internal'
 import { CELL_PAGE_SIZE, type CellMutation, type OperationTx, type RoomOperation } from '../../backend/contract.js'
 import { assert } from '../../utils/assert.js'
 import { decodeCellCounter } from '../../backend/semantics.js'
 import { Slice } from '../../shared/Slice.js'
 import { participantGoneError, roomClosedError } from '../../shared/errors.js'
-import { compareMetaEntries, metaEntriesAt } from '../../shared/RoomMetaState.js'
+import { compareMetaEntries, metaEntriesAt, metaObject } from '../../shared/RoomMetaState.js'
 import { mergeAttributes } from '../../shared/MemberMeta.js'
 import { freezeMeta } from '../../shared/freezeMeta.js'
 import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate } from '../../shared/protocol.js'
@@ -50,6 +50,7 @@ import {
 } from './cells.js'
 import { deleteCells, readOpenCells } from './cellStore.js'
 import { eachInFlight } from './inFlight.js'
+import { EXCHANGE_CONFLICT, retryCompareExchange } from './retryCompareExchange.js'
 import { runOperation } from './operations.js'
 import { decodeRoomRecord, encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
 import { fieldsOf, numberOf } from '../../shared/readers.js'
@@ -263,7 +264,8 @@ function roomMetaSeqOf(cells: ReadonlyMap<string, Uint8Array>): number {
   return decodeCellCounter(seq).value
 }
 
-type SetRoomMetaArgs = { write: RoomMetaWrite; created: RoomMeta }
+type SetRoomMetaArgs = { write: RoomMetaWrite; created: RoomMeta; checkedAt?: number }
+type SetRoomMetaResult = { drop: boolean; conflict?: boolean }
 
 /** The room's meta write and its `update` event, at the next `meta:seq`, which every
  *  write counts; views apply the events in seq order. Every write reads `meta:seq`, so of
@@ -276,15 +278,18 @@ type SetRoomMetaArgs = { write: RoomMetaWrite; created: RoomMeta }
  *    to drop and flags a drop pending.
  *  Returns whether the write leaves a drop: a replace's own, or a pending
  *  one a merge read. */
-const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boolean }> = {
+const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, SetRoomMetaResult> = {
   name: 'setRoomMeta',
-  plan(tx, { write, created }) {
+  plan(tx, { write, created, checkedAt }) {
     const { kind, attrs } = metaWriteOf(write)
     const raw = tx.cell(META_SEQ_CELL_KEY)
+    let count = 0
+    if (raw !== undefined) count = decodeCellCounter(raw).value
     // Read with `meta:seq`, which a first write writes with it, and the
     // flag a replace writes with it.
     const rawGen = tx.cell(META_GEN_CELL_KEY)
     const dropPending = tx.cell(META_DROP_PENDING_CELL_KEY) !== undefined
+    if (checkedAt !== undefined && checkedAt !== count) return { drop: false, conflict: true }
     if (raw === undefined) {
       let firstAttrs = attrs
       if (kind === 'merge') firstAttrs = mergeAttributes(created, attrs)
@@ -297,7 +302,6 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, { drop: boole
       return { drop: false }
     }
     assert(rawGen !== undefined)
-    const count = decodeCellCounter(raw).value
     const gen = metaGenOf(rawGen)
     tx.count({ key: META_SEQ_CELL_KEY, delta: 1 })
     if (kind === 'replace') {
@@ -324,12 +328,29 @@ async function writeRoomMeta(
   roomId: string,
   config: RoomConfigRecord,
   write: RoomMetaWrite,
+  types?: ValueShield,
 ): Promise<boolean> {
-  const { value } = await runOperation(store, { id: roomId, inc: config.inc }, SET_ROOM_META, {
-    write,
-    created: config.meta,
+  const room = { id: roomId, inc: config.inc }
+  const created = config.meta
+  if (!types) return (await runOperation(store, room, SET_ROOM_META, { write, created })).value.drop
+  return retryCompareExchange(async () => {
+    let checkedAt
+    let proposed
+    if (hasKey(write, 'replace')) proposed = write.replace
+    else {
+      // Check the whole result, including deletions, against the version the store will change.
+      const current = await readRoomMeta(store, roomId, config)
+      if (!current) throw roomClosedError(roomId)
+      checkedAt = current.seq
+      proposed = metaAfter(metaObject(current.entries), write)
+    }
+    const checked = checkMessage('server', types, 'roomMeta', proposed)
+    let accepted = write
+    if (checked !== proposed) accepted = { replace: checked }
+    const { value } = await runOperation(store, room, SET_ROOM_META, { write: accepted, created, checkedAt })
+    if (value.conflict) return EXCHANGE_CONFLICT
+    return value.drop
   })
-  return value.drop
 }
 
 /** Each generation a replace marked, a page per exchange and a `ROOM_PLAN_SLICE_MS`

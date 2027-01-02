@@ -288,6 +288,7 @@ function testPublish(lane: LaneView) {
     await autoRetry(async () => {
       const state = await getResult<ShieldState>('#publish-shield-state')
 
+      expect(state.serverRefused).toBe(true)
       // Valid publish: server-side shield accepts → subscribers see it, publish receipt has the topic key.
       expect(state.validReceiptKey).match(/^shield-test:/)
       expect(state.validReceived).deep.equal([{ text: 'hi' }])
