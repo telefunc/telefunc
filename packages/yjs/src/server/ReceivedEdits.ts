@@ -24,7 +24,7 @@ class ReceivedEdits {
     applyPageEdits(this.doc, [message], page)
   }
 
-  /** Applies the edits only if `rule` allows them together. */
+  /** What `rule` answered. The edits are applied together if that's `true`. */
   async applyIfAllowed(messages: Uint8Array[], page: ConnectedPage, rule: EditRule): Promise<Answer> {
     let after: Y.Doc | undefined
     let changesInCopy = 0
@@ -69,7 +69,7 @@ function applyPageEdits(doc: Y.Doc, messages: Uint8Array[], origin: ConnectedPag
     doc.transact(() => {
       for (const message of messages) {
         applyEdit(doc, message, { origin })
-        // Drop what builds on a missing edit before the next message can supply it
+        // No event tells of an edit that lacks the one before it, and everyone would load it
         store.pendingStructs = null
         store.pendingDs = null
       }

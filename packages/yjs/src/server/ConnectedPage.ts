@@ -98,7 +98,7 @@ class ConnectedPage {
   }
 
   private async decide(messages: Uint8Array[], edit: EditRule): Promise<void> {
-    // The page may already have taken an edit back and started a new list
+    // A newer list is open after a take-back, or once this one was full
     if (this.undecided === messages) this.undecided = []
     if (this.isTakingBack) return
     const answer = await this.edits.applyIfAllowed(messages, this, edit)
