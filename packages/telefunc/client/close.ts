@@ -69,9 +69,9 @@ async function closeCall(call: Promise<unknown>, closeSent: CloseHandler[]): Pro
 
 async function closeAll(closables: Closable[], closeSent: CloseHandler[] = []): Promise<void> {
   const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
-  // An object that the call returned carries `closeSent` too.
-  const all = new Set([...handlers, ...closeSent])
-  await Promise.all(Array.from(all, async (closeHandler) => closeHandler()))
+  // An object that the call returned carries `closeSent` already.
+  const added = closeSent.filter((closeHandler) => !handlers.includes(closeHandler))
+  await Promise.all([...handlers, ...added].map(async (closeHandler) => closeHandler()))
 }
 
 /** Whether `value` is data alone, such as a result with no stream in it. */
