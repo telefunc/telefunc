@@ -11,7 +11,7 @@ On your server, from `@telefunc/yjs`:
 | Method | What it does |
 |---|---|
 | `Doc.open({ room, name, load?, save? })` | Opens a document in `room`. Pass `load()` and `save(bytes)` together. Telefunc groups nearby edits into one `save`. |
-| `Doc.allow(doc, { read?, edit? })` | Read-only by default. `edit` is a boolean or a function: `edit({ after })` runs before the page's changes are applied. If `read()` returns `false` before an update, the document closes on the page. Both functions can return a boolean or a promise for one. |
+| `Doc.allow(doc, { read?, edit? })` | Read-only by default. `edit` is a boolean or a function: `edit({ after })` runs before the page's changes are applied, and other people's edits go through meanwhile. If `read()` returns `false` before an update, the document closes on the page. Both functions can return a boolean or a promise for one. |
 | `Doc.close({ room, name })` | Takes a room or its ID. Saves and closes the document for everyone. If the save fails, it throws and leaves the document open. |
 
 Opening and closing wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for your store to come back.

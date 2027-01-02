@@ -20,7 +20,7 @@ export async function onDeleteTodo(id: number) {
 }
 ```
 
-The response has the status code `403`. Refusing a call isn't a bug, so Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>.
+The response has the status code `403`. Telefunc treats it as expected, and keeps it out of your log and <Link href="/onBug">`onBug()`</Link>.
 
 For something the user can fix, such as "This name is taken", <Link href="/validation#your-own-rules">return it</Link>.
 

@@ -55,7 +55,7 @@ export const api = createClient<Telefunctions>({
 
 ## Server rendering{#server-side-rendering}
 
-With `client: api`, calls on your server run directly, without HTTP or JSON serialization. The URL must be a pathname such as `'/_telefunc'`.
+With `client: api` and a pathname such as `'/_telefunc'` as its `url`, calls on your server run directly, without HTTP or JSON serialization.
 
 ```ts ts-only
 // server/index.ts

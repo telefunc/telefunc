@@ -73,7 +73,7 @@ On Deno, pass `context` with the request. A <Link href="/stream/cloudflare#conte
 | `getReadableWebStream()` | `ReadableStream` | Web-standard stream (Hono, Cloudflare, Deno, etc.) |
 | `getReadableNodeStream()` | `Readable` | Node.js stream |
 | `pipe(writable)` | `Promise<void>` | Pipe to a Node.js or Web writable stream |
-| `body` | `string` | Response body. Throws for a streaming response. |
+| `body` | `string` | Body of a response that isn't a stream. |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
 | `err` | `unknown` | The <Link href="/error-handling#bugs">error behind a `500`</Link>, otherwise `undefined`. |
 

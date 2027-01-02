@@ -32,6 +32,8 @@ stopButton.onclick = () => close(answer)
 for await (const words of answer) appendText(words)
 ```
 
+The stream closes by itself when the generator finishes. When the network is slow, the generator waits for it.
+
 ## Callbacks{#callback}
 
 Your server can call a function of the page while it works:
@@ -56,7 +58,7 @@ const url = await onCreateReport((percent) => showProgress(percent))
 showLink(url)
 ```
 
-> The callback closes by itself when your server stops using it. See <Link href="/close" />.
+The callback closes by itself when your server stops using it. See <Link href="/close" />.
 
 ### Return a function{#returned-functions}
 
@@ -148,11 +150,11 @@ To send and receive files, see <Link href="/file-upload" /> and <Link href="/fil
 
 A stream closes by itself when the page stops using it, or when the visitor leaves. On your server, `signal` then aborts and <Link href="/onClose">`onClose()`</Link> runs, to release what you opened.
 
-> While your page reads a stream or listens to it, it stays open. Call `close()` when your component goes away, as with `close(answer)` above. See <Link href="/close" />.
+When your component goes away, <Link href="/close">close</Link> what it still reads or listens to, as with `close(answer)` above.
 
 ## Errors{#error-handling}
 
-<Link href="/Abort#close-everything">`throw Abort(value)`</Link> and other errors work as in any call. If the connection drops, the loop throws a `NetworkError`:
+<Link href="/Abort#close-everything">`throw Abort(value)`</Link> and other errors work as in any call. Catch a `NetworkError` to tell the user that the connection dropped:
 
 ```ts
 // AiChat.ts

@@ -16,7 +16,7 @@ On your server, from `telefunc`:
 
 `opened` resolves when the subscription takes effect or you remove it. It rejects if the subscription fails first. The `onOpen` option runs each time the subscription takes effect, including after a reconnect.
 
-`seq` counts text and binary messages together. A gap can mean a missed message or a message of the other kind.
+`seq` counts text and binary messages together.
 
 ## `new BroadcastChannel()`
 
@@ -45,7 +45,7 @@ export async function onSyncTheme() {
 
 Breaking out of the `messages()` loop stops that subscription and leaves the broadcast open. The loop can hold up to 2 MiB past its next message.
 
-A broadcast channel has the same connection events, status and close methods as a <Link href="/channel-methods#methods">channel</Link>.
+A broadcast channel has the same connection events, status and close methods as a <Link href="/channel-methods#methods">channel</Link>. Closing it leaves everybody else subscribed.
 
 Subscriptions and event handlers return a function to stop listening and accept `{ signal }` after the callback.
 

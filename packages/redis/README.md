@@ -22,7 +22,7 @@ const redis = new IORedis(url)
 installRedis(redis)
 ```
 
-Call `installRedis()` in your server entry before using Broadcast or Room. Pass an existing ioredis client to reuse its TLS and authentication settings. To use a dedicated key and channel prefix, pass `installRedis(redis, { prefix })` (default: `tf:`, must not contain `{`). Pass a client without ioredis `keyPrefix`: `prefix` namespaces both keys and channels.
+Call `installRedis()` in your server entry before using Broadcast or Room. Pass an existing ioredis client to reuse its TLS and authentication settings. To give your app its own keys and channels, pass `installRedis(redis, { prefix })` (default: `tf:`).
 
 > Use `maxmemory-policy noeviction` for Room state and [sticky sessions](https://telefunc.com/stream/scale) for browser connections.
 

@@ -36,7 +36,7 @@ On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.a
 
 To change a timeout for all rooms, set `roomConfig.departureTimeout` or `roomConfig.emptyTimeout`, from `@telefunc/room`.
 
-`tail` holds messages for 60 seconds until you return the room, and for 60 more until the page subscribes. They count toward the <Link href="/channel-config">channel memory limits</Link>. When those are reached, the oldest ones go first.
+`tail` holds messages for 60 seconds until you return the room, and for 60 more until the page subscribes. They count toward the <Link href="/channel-config">channel memory limits</Link>. The newest ones are kept.
 
 ## `room`{#room}
 
@@ -45,7 +45,7 @@ To change a timeout for all rooms, set `roomConfig.departureTimeout` or `roomCon
 | `join(options?)` | Resolves to your participant, <Link href="#me">`me`</Link>. |
 | `snapshot()` | `{ id, meta, count, isClosed, isConnected, participants }` |
 | `onChange(cb)` | `cb(snapshot)` when something in the snapshot changed. |
-| `onPresence(cb)` | `cb(people)` with `{ participant, state }` entries immediately and on each change. Presence doesn't trigger `onChange()`. |
+| `onPresence(cb)` | `cb(people)` with `{ participant, state }` entries immediately and on each change. |
 | `getParticipants()` / `getParticipant(id)` | All participants / one, or `null`. |
 | `getParticipants({ hidden: true })` | The hidden participants. Only on your server. |
 | `onJoin(cb)` / `onLeave(cb)` | `cb(participant)` / `cb(participant, err)` |
@@ -75,14 +75,14 @@ On your server, a room stays current while you listen to it or have joined it.
 | `selfDelivery` | `true` | Whether `room.subscribe()` gets your own messages. |
 | `identity` | `null` | The user's ID. Only on your server. |
 | `unique` | | With an `identity` that's in the room already, `'reject'` returns `null` and `'replace'` removes the other. Only on your server. |
-| `hidden` | `false` | Leaves you out of the lists and the count, without a presence, and doesn't keep the room open. Only on your server. |
+| `hidden` | `false` | Keeps you out of the lists and the count, and lets the room close by itself. Only on your server. |
 
 ### `info`
 
 | Field | Description |
 |---|---|
 | `from` | The sender: `{ id, identity, meta }`. `null` for `Room.publish()`. |
-| `seq` | Counts the messages, separately for each sender on a track. It jumps when `lossy` skipped one. |
+| `seq` | Counts the messages, separately for each sender on a track. |
 | `timestamp` | When it was sent (ms). |
 | `track`, `meta` | The track, and the `meta` that came with the bytes. |
 
@@ -139,7 +139,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (ms), `isConnected`. Compare tw
 
 ## `Room.allow()` permissions
 
-Each rule is a boolean or a function. Only `true` allows the action. Missing rules refuse it.
+Each rule is a boolean or a function. `true` allows the action. Without a rule, only your server can do it.
 
 | Permission | The page's calls |
 |---|---|
@@ -147,9 +147,11 @@ Each rule is a boolean or a function. Only `true` allows the action. Missing rul
 | `publish(from, message, { track })` | `me.publish()`, `me.publishBinary()`. `track` is `null` without one. |
 | `send(from, to, message)` | `me.send()`. The private message has type `unknown`. |
 | `meta(from, meta)` | `me.setMeta()`, `me.updateMeta()` and `join({ meta })` with nonempty `meta`. `meta` is the whole new value, `from.meta` the old one, `null` on join. |
-| `presence(from, presence)` | `me.setPresence()`, `me.updatePresence()`. Can't be async. A refusal leaves the last presence in place. |
+| `presence(from, presence)` | `me.setPresence()`, `me.updatePresence()`. Returns `true` or `false` right away. |
 
-Except for presence, a refused call throws a <Link href="/errors#roomerror">`RoomError`</Link> with the code `NOT_ALLOWED`. Leaving, listening, replying and removing your presence are always allowed.
+Everyone can leave, listen, reply and remove their presence. A refused call throws a <Link href="/errors#roomerror">`RoomError`</Link> with the code `NOT_ALLOWED`.
+
+These hooks also run for participants that join on your server:
 
 | Hook | When |
 |---|---|

@@ -8,7 +8,7 @@ RxJS support for Telefunc — pass `Observable` and `Subject` instances directly
 npm install @telefunc/rxjs rxjs
 ```
 
-That's it — the Telefunc bundler plugin (Vite or Next.js) detects `@telefunc/rxjs` in your dependencies and registers it automatically. Where no Telefunc bundler plugin compiles your server (e.g. with NestJS) or your client, register it manually: `import '@telefunc/rxjs/server'` in your server entry and `import '@telefunc/rxjs/client'` in your client entry.
+The Vite and Next.js plugins register `@telefunc/rxjs` automatically. Without a plugin, for example with NestJS, add `import '@telefunc/rxjs/server'` to your server entry and `import '@telefunc/rxjs/client'` to your client entry.
 
 ## Usage
 

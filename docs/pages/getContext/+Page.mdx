@@ -25,7 +25,7 @@ export function getSignedInUser() {
 
 You can call `getContext()` in a telefunction and its helpers, even after `await` on Node.js, Bun and Cloudflare Workers.
 
-For a listener or a function you return, read the context in the telefunction and keep what you need in a variable. For code outside a telefunction, there is <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+For a listener or a function you return, read the context in the telefunction and keep what you need in a variable. Outside a telefunction, use <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
 > On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 
@@ -59,7 +59,7 @@ export async function onOpenAuction(auctionId: string) {
 }
 ```
 
-It returns a promise that resolves once everything has closed. Wait for it only after the telefunction has returned.
+It returns a promise that resolves once everything has closed. Await it after the telefunction has returned.
 
 The page still receives pending promises and files. Its `room.onClose()` callback gets `null`. Other pages stay connected.
 

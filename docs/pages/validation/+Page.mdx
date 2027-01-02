@@ -21,7 +21,7 @@ export async function onNewTodo(text: string) {
 
 import { onNewTodo } from './TodoList.telefunc'
 
-// Your editor complains. Sent anyway, it throws and onNewTodo() never runs:
+// Your editor catches this, and so does your server:
 await onNewTodo(42)
 ```
 
@@ -115,4 +115,4 @@ export const onNewTodo = shield(z.string(), async (text) => {
 })
 ```
 
-Next, <Link href="/error-handling">handle a call that fails</Link>.
+Next, <Link href="/error-handling">handle errors</Link>.

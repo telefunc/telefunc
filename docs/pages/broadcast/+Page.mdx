@@ -86,9 +86,9 @@ const position = await onSyncPosition() // Returns a BroadcastChannel
 player.onTimeUpdate((seconds) => position.publish(seconds, { lossy: true }))
 ```
 
-## When the connection is lost{#reconnect}
+## Reconnection{#reconnect}
 
-The channel reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> offline or a server restart, call your telefunction again:
+The channel <Link href="/delivery#reconnection">reconnects by itself</Link>. Use `onClose()` to open it again after a longer break:
 
 ```ts
 // Notices.ts
@@ -119,7 +119,7 @@ export async function saveSettings(settings: Settings) {
 }
 ```
 
-Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.
+Broadcasts work on one server out of the box. For several, set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.
 
 ## See also
 

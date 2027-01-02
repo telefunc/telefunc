@@ -195,7 +195,7 @@ export default defineConfig({
 
 For D1, <a href="/live?databases=Cloudflare%20D1#wrap-your-database">wrap your database</a>.
 
-For Postgres, [connect through Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and turn off its [cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which would return old rows:
+For Postgres, [connect through Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and turn off its [query cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), to read the latest rows:
 
 ```shell
 npx cf hyperdrive edit <hyperdrive-id> --caching-disabled

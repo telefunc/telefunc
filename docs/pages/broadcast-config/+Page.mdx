@@ -23,11 +23,11 @@ config.broadcast.reconnectTimeout = 120_000 // Keep up to two minutes of message
 
 </div>
 
-When your server is back, it receives what it missed, in order, and sends what it published meanwhile.
+When your server is back, it receives what it missed, in order, and sends what it published in the meantime.
 
 ## `onDeliveryLost`{#know-when-messages-were-missed}
 
-If your server was away for longer, refresh what it keeps from `Broadcast.subscribe()`. You get `{ key, reason }`, and by default Telefunc logs it:
+Telefunc calls `onDeliveryLost({ key, reason })` when your server was away for longer. Use it to refresh what the server keeps in memory. By default, Telefunc logs it:
 
 ```ts
 // server.ts
@@ -53,6 +53,8 @@ type BroadcastUnsubscribe =
   | (() => void)
   | { unsubscribe: () => void; opened: Promise<void> }
 ```
+
+On each server, Telefunc opens one subscription to your broker per key, however many people subscribe.
 
 - Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Increase `seq` by one per key across all servers. Use separate keys for text and binary messages because Telefunc checks each listener for gaps. Set `timestamp` to a Unix timestamp in milliseconds.
 - Return an unsubscribe function if the listener is ready immediately. When your broker confirms subscriptions asynchronously, return `{ unsubscribe, opened }` and settle `opened` with that confirmation or error. Keep delivering across your broker's reconnects.

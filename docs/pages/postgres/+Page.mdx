@@ -4,7 +4,7 @@ import { Link, Tabs } from '@gemstack/docpress'
 
 Use Postgres to share <Link href="/room">rooms</Link>, <Link href="/broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
 
-> For a high volume of messages, use <Link href="/redis">Redis</Link>.
+For a high volume of messages, use <Link href="/redis">Redis</Link>.
 
 ## Install
 
@@ -55,21 +55,19 @@ installPostgres(sql)
 ```
 :::
 
-> Use the database's direct address, and not the one of a transaction pooler, such as Supabase's port 6543 or Neon's `-pooler` address.
+> Use the direct address of your database. Supabase's port 6543 and Neon's `-pooler` address belong to a transaction pooler.
 
 Then turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
 
-On first use, Telefunc creates the `telefunc` schema. Leave it out of your app's migrations.
+On first use, Telefunc creates the `telefunc` schema, apart from your app's migrations.
 
 > If your app can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
 
-Each server uses up to five connections more.
+Allow up to five more connections for each server.
 
-## When Postgres is away{#errors}
+## Reconnection{#errors}
 
-Room calls and broadcasts wait until it's back, and your servers catch up by themselves. You can <Link href="/broadcast-config">set for how long</Link>. After that, the calls throw a <Link href="/errors#backenderror">`BackendError`</Link>.
-
-> A message can be up to 28 MiB. For larger files, send a link.
+When Postgres restarts, room calls and broadcasts wait until it's back, and your servers catch up by themselves. You can <Link href="/broadcast-config">set how long they wait</Link>.
 
 ## See also
 

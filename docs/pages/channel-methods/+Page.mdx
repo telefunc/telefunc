@@ -17,8 +17,8 @@ return channel.client // What the page gets
 
 | Option | Default | What it does |
 |---|---|---|
-| `id` | A random UUID | The channel's `id`. It must be unique. |
-| `ack` | `false` | `true` makes every `send()` wait for the answer, except with `{ ack: false }`. `sendBinary()` needs it on each send. |
+| `id` | A random UUID | A unique ID for the channel. |
+| `ack` | `false` | `true` makes each `send()` wait for the answer. For `sendBinary()`, set it per call. |
 
 ## Methods
 

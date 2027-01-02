@@ -5,7 +5,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 <Checks>
 
-- **A page catches up after a short disconnect** — it gets what it missed, for up to <Link href="/channel-config">a minute</Link>.
+- **A page catches up** — after a short break in the connection, it gets what it missed.
 - **Reconnecting repeats nothing** — the page skips what it already had.
 - **In order** — everyone sees the messages of a broadcast or a room in the same order. On a track, that's true for each sender.
 
@@ -21,11 +21,11 @@ It reconnects by itself and gets what it missed.
 
 ## Your server restarts
 
-Live queries come back by themselves. Channels, rooms and documents close on the page with a `NetworkError`, and you call the telefunction again. With Postgres, Redis or Cloudflare, the room is still there.
+Live queries come back by themselves. For channels, rooms and documents, call your telefunction again. Postgres, Redis and Cloudflare keep the room for you.
 
-## Your server loses Postgres or Redis
+## Postgres or Redis restarts
 
-Rooms and broadcasts wait for it, and catch up when it's back. You can <Link href="/broadcast-config">set for how long</Link>.
+Rooms and broadcasts wait for it, and catch up when it's back. You can <Link href="/broadcast-config">set how long they wait</Link>.
 
 ## Did it arrive?
 
@@ -38,7 +38,7 @@ await me.publish({ text: 'Hello!' })
 const answer = await channel.send(move, { ack: true })
 ```
 
-> If one of them throws, send the message again. For something that must count once, such as an order, give it an ID and skip the IDs you've seen.
+> For something that must count once, such as an order, give it an ID. Use the same ID when you send it again, and let your server skip the IDs it has.
 
 ## Someone joins later
 

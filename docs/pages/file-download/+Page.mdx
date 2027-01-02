@@ -53,7 +53,7 @@ const video = await onDownloadVideo()
 await video.saveToDisk({ mode: 'opfs' }) // Save launch.mp4
 ```
 
-`'opfs'` writes the file to disk as it arrives, in every browser. The name, the type and the size are there at once, and the bytes stream in the background. See <Link href="/download#save">all ways to save it</Link>.
+You get the name, the type and the size at once, and the bytes stream in the background. `'opfs'` writes them to disk as they arrive. See <Link href="/download#save">all ways to save it</Link>.
 
 ## Show the progress, and cancel
 
@@ -64,7 +64,7 @@ await video.saveToDisk({ mode: 'opfs' }) // Save launch.mp4
 const video = await onDownloadVideo()
 video.onProgress((loaded, total) => showProgress(loaded, total))
 cancelButton.onclick = () => video.cancel()
-await video.saveToDisk({ mode: 'opfs' }) // Rejects if cancelled
+await video.saveToDisk({ mode: 'opfs' })
 ```
 
 ## Download several files

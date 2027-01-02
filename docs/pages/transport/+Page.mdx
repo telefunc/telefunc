@@ -35,7 +35,7 @@ All <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbac
 | `config.channel.transports` | How it travels | Choose it |
 |---|---|---|
 | `['sse', 'ws']` | Starts on Server-Sent Events, then switches to WebSocket | By default. |
-| `['sse']` | Server-Sent Events and HTTP requests | If your host has no WebSocket. |
+| `['sse']` | Server-Sent Events and HTTP requests | For a host with HTTP only. |
 | `['ws']` | WebSocket from the start | If every user can open one. |
 
 > WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. With `Bun.serve()`, add <Link href="/Telefunc#runtimes">`websocket: telefunc.websocket`</Link>.

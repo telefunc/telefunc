@@ -89,7 +89,7 @@ Your server saves the whole document about two seconds after an edit and when th
 
 The server calls `load` when it opens the document and before each save. Read the latest bytes from your primary database.
 
-> `load` and `save` work for everyone in the document, so use the `docId` in them and not the `user`.
+> Everyone in the document shares `load` and `save`. Use the `docId` in them to find it.
 
 ## Show who's writing{#show-whos-writing}
 
@@ -280,11 +280,9 @@ doc.transact(() => {
 await doc.leave() // Saved
 ```
 
-> Restore it through the document, as here, and a page that was offline gets the older version too.
+## Offline edits{#reconnect}
 
-## When the connection is lost{#reconnect}
-
-The document reconnects by itself, and people keep writing meanwhile. After <Link href="/delivery#reconnection">a minute</Link> offline or a server restart, open it again, and what they wrote is sent:
+People keep writing while the document <Link href="/delivery#reconnection">reconnects</Link>. When it has closed, call `onOpenDoc()` again on the same page, and what they wrote is sent:
 
 ```ts
 // Editor.ts

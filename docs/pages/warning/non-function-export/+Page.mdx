@@ -1,18 +1,17 @@
 import { Link, FileAdded } from '@gemstack/docpress'
 
-Your `.telefunc.ts` files should only export functions:
+A `.telefunc.ts` file exports functions. Move anything else to another file:
 
 ```ts ts-only
 // components/NewsletterForm.telefunc.ts
 // Environment: server
 
-// A function: right
 export async function onNewSubscription(email: string) {
   if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
-// Anything else: wrong here
+// Move this to validation.ts
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 

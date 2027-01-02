@@ -19,7 +19,7 @@ export async function onTodoTextUpdate(id: number, text: string) {
 }
 ```
 
-<Link href="/Abort">`throw Abort()`</Link> is the "403 Forbidden" of a REST API. The call fails in the browser, which learns no details.
+<Link href="/Abort">`throw Abort()`</Link> is the "403 Forbidden" of a REST API.
 
 A <Link href="/live">live query</Link> runs your telefunction again for each update, and its checks with it.
 
@@ -41,6 +41,6 @@ export function getAdmin() {
 }
 ```
 
-In a <Link href="/room#control-who-can-join-and-post">room</Link> or a <Link href="/yjs#control-who-can-edit">shared document</Link>, you also decide what each person can do while it's open, and <Link href="/room#remove-someone">throw someone out</Link>.
+In a <Link href="/room#control-who-can-join-and-post">room</Link> or a <Link href="/yjs#control-who-can-edit">shared document</Link>, you also decide what each person can do. You can <Link href="/room#remove-someone">remove someone from a room</Link>.
 
 Next, <Link href="/validation">check what people type</Link>.

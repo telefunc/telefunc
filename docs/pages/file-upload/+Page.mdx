@@ -28,7 +28,7 @@ export async function onUpload(file: File) {
 }
 ```
 
-For a small file, use `await file.text()` or `await file.arrayBuffer()`.
+The bytes come straight from the request, so saving a file to disk takes constant memory, whatever its size. For a small file, use `await file.text()` or `await file.arrayBuffer()`.
 
 > You can read each file once. Read several files in the order you sent them, or all at once with `Promise.all()`.
 
@@ -107,7 +107,7 @@ try {
 }
 ```
 
-On your server, reading the file throws too, so you can delete what you've saved so far.
+On your server, catch the error of the read to delete the partial file.
 
 ## Live audio and other feeds{#streaming-strategies}
 

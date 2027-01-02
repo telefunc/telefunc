@@ -7,7 +7,7 @@ On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc does all 
 - Turn on <Link href="#sticky-sessions">sticky sessions</Link>, so that a page finds its callbacks, rooms, documents and live queries again when it reconnects.
 - Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so that people on different servers share them. If you already use Postgres, start there. For a high volume of messages, use Redis.
 
-> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, work without both.
+> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, need no setup.
 
 ## Sticky sessions
 

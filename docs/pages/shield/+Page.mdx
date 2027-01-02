@@ -19,7 +19,7 @@ export const onTodoTextUpdate = shield(z.int(), Text, async (id, text) => {
 })
 ```
 
-Schemas can come from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. Your function gets the parsed values: `onTodoTextUpdate(1, ' Buy milk ')` saves `'Buy milk'`.
+Schemas can come from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. TypeScript infers the argument types from them. Your function gets the parsed values: `onTodoTextUpdate(1, ' Buy milk ')` saves `'Buy milk'`.
 
 The same checks apply to arguments of <Link href="/stream#returned-functions">functions you return</Link>.
 

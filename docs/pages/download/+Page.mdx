@@ -46,7 +46,7 @@ By default, the browser opens a save dialog if it supports one, and uses `'memor
 
 | Mode | What happens |
 |---|---|
-| `'picker'` | The user picks a location. Requires [`showSaveFilePicker()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker). |
+| `'picker'` | The user picks a location. Uses [`showSaveFilePicker()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker). |
 | `'memory'` | Collects the file in memory, then starts a browser download. |
 | `'opfs'` | Streams the file to private storage first. Use it for large downloads. |
 
@@ -56,4 +56,4 @@ By default, the browser opens a save dialog if it supports one, and uses `'memor
 |---|---|
 | `onProgress(cb)` | Calls `cb(loaded, total)` as the file arrives. `total` is `undefined` if you didn't pass a `size`. |
 | `loaded` | The bytes that arrived so far |
-| `cancel()` | Stops this download, and what reads it rejects. The others go on. |
+| `cancel()` | Stops this download and what reads it. The others go on. |

@@ -374,7 +374,7 @@ Without TanStack Query, call `onSearch()` again with the new text, and <Link hre
 
 ## Combine queries{#derived-values}
 
-Return several live queries as one with `derived()`. It's also how you choose what the page gets:
+Return several live queries as one with `derived()`. The page updates when either of them changes, and gets what you choose:
 
 :::Choice{#Prisma}
 ```ts ts-only
@@ -490,7 +490,7 @@ await db.transaction().execute(async (tx) => {
 
 Many writes in a row become one update, so a page loads at most ten times a second.
 
-## When the connection is lost{#reconnect}
+## Reconnection{#reconnect}
 
 A live query reconnects by itself and loads what changed meanwhile. To tell the user, read `todos.isConnected` in `todos.onChange()`.
 

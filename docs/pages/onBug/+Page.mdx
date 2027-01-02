@@ -20,7 +20,7 @@ Telefunc calls `onBug()` when:
 - Telefunc itself throws an unexpected error.
 - The backend refuses a <Link href="/broadcast">broadcast subscription</Link>.
 
-The browser gets no details about the bug. If you call a telefunction directly on your server, you get its error there.
+The details stay on your server. When you call a telefunction directly there, you get its error.
 
 > A client disconnect, <Link href="/Abort">`throw Abort()`</Link> and arguments refused by <Link href="/shield">`shield()`</Link> don't trigger `onBug()`.
 

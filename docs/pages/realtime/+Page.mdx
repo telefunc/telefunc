@@ -16,7 +16,7 @@ Return something that stays alive, and your page gets the updates:
 
 To show the progress of a job, take a <Link href="/stream#callback">function of the page</Link> as an argument.
 
-You can return several at once, for example a room and its history:
+Return several at once, side by side, and each updates independently. Here, a room and its history:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -42,4 +42,4 @@ export async function onOpenChat(roomId: string) {
 
 > Telefunc's realtime features are in beta: an update can change their API.
 
-Next, <Link href="/live">keep a list up to date on every screen</Link>.
+Next, <Link href="/room">let people chat, and show who's here</Link>.

@@ -47,7 +47,7 @@ showMessage(`Completed ${count} to-dos`)
 
 ### Security{#security}
 
-Telefunctions are public. Even someone who can't see the button can call `onCompleteAll()`. That's why the function gets the user ID from <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> on the server.
+Anyone can call `onCompleteAll()`, so it gets the user ID on the server, from <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link>.
 
 With the Vite or Next.js plugin, Telefunc <Link href="/validation">checks your TypeScript argument types</Link>. To refuse a call, use <Link href="/Abort">`throw Abort()`</Link>.
 
