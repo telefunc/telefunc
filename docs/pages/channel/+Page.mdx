@@ -71,36 +71,50 @@ Telefunc <Link href="/validation">checks each message</Link> against its type, f
 
 ### Rules for messages{#schema}
 
-For rules of your own, pass a schema. `fromPage` checks what the page sends, and `fromServer` what your server sends:
+For rules of your own, such as a length, pass a schema for each direction. Your types come from it:
 
 ```ts ts-only
-// Chess.telefunc.ts
+// Support.telefunc.ts
 // Environment: server
 
+import { Channel } from 'telefunc'
 import { z } from 'zod'
 
-const Square = z.string().regex(/^[a-h][1-8]$/, 'There is no such square.')
-const Move = z.object({ from: Square, to: Square })
-
-// Inside onPlay()
-const channel = new Channel<FromPage, FromServer>({
-  schema: { fromPage: Move }, // [!code highlight]
+const Question = z.object({
+  text: z.string().trim().min(1, 'Write something first.').max(500),
 })
+const Answer = z.object({ from: z.string(), text: z.string() })
+
+export async function onSupport() {
+  const channel = new Channel({
+    schema: { fromPage: Question, fromServer: Answer }, // [!code highlight]
+  })
+  const chat = supportTeam.openChat()
+  channel.listen(({ text }) => chat.ask(text))
+  chat.onAnswer((from, text) => channel.send({ from, text }))
+  return channel.client
+}
 ```
+
+> **Types or a schema?** A type says what a message looks like, such as `text: string`, and Telefunc checks it for you. A schema also says what's allowed, such as at most 500 characters. <Link href="/validation#messages">See both</Link>.
 
 With `ack: true`, the page gets the message of your schema:
 
 ```ts
-// Chess.ts
+// Support.ts
 // Environment: client
 
 import { ShieldValidationError } from 'telefunc/client'
+import { onSupport } from './Support.telefunc'
+
+const channel = await onSupport()
+channel.listen(({ from, text }) => showAnswer(from, text))
 
 try {
-  await channel.send({ from: 'e2', to: 'e9' }, { ack: true })
+  await channel.send({ text: input.value }, { ack: true })
 } catch (err) {
   if (!(err instanceof ShieldValidationError)) throw err
-  showError(err.issues[0].message) // There is no such square.
+  showError(err.issues[0].message) // Write something first.
 }
 ```
 

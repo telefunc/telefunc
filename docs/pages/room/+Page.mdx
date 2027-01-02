@@ -169,7 +169,7 @@ Return `false` to refuse one call, and the page gets a <Link href="/errors#roome
 
 ### Rules for messages{#schema}
 
-Telefunc <Link href="/validation">checks each message</Link> against your types. For rules of your own, such as a length, pass a schema in place of the type:
+Telefunc <Link href="/validation">checks</Link> what you publish with `me.publish()` and `Room.publish(room, message)` against your types. For rules of your own, such as a length, pass a schema:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -180,10 +180,15 @@ import { z } from 'zod'
 const Message = z.object({
   text: z.string().trim().min(1, 'Write something first.').max(500),
 })
+export type Message = z.infer<typeof Message>
 
 // Inside onJoinChat()
-const room = await Room.getOrCreate(roomId, { schema: { message: Message } })
+const room = await Room.getOrCreate<RoomMeta, Member, Message, Presence>(roomId, {
+  schema: { message: Message }, // [!code highlight]
+})
 ```
+
+> **Types or a schema?** A type says what a message looks like, such as `text: string`, and Telefunc checks it for you. A schema also says what's allowed, such as at most 500 characters. <Link href="/validation#messages">See both</Link>.
 
 ```ts
 // Chat.ts

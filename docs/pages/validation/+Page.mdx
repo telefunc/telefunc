@@ -28,7 +28,7 @@ await onNewTodo(42)
 <Checks>
 
 - It works for all your types, such as `{ title: string; tags?: string[] }`, and leaves out what they don't declare.
-- It also checks what is sent on a <Link href="/channel#schema">channel</Link>, a <Link href="/broadcast#schema">broadcast channel</Link> or in a <Link href="/room#schema">room</Link>, from the page and from your server, and what the page passes to <Link href="/stream#returned-functions">functions you return</Link>.
+- It also checks what the page and your server send through a <Link href="/channel#schema">channel</Link>, a <Link href="/broadcast#schema">broadcast channel</Link> or a <Link href="/room#schema">room</Link>, and what the page passes to <Link href="/stream#returned-functions">functions you return</Link>.
 - It also checks the calls that your server makes itself, and runs in development and in production.
 
 </Checks>
@@ -96,6 +96,37 @@ if (res?.errors) showErrors(res.errors)
 ```
 
 To show the messages while people type, use the same schema on the page too.
+
+## Messages: types or a schema?{#messages}
+
+On channels, broadcasts and in rooms, types are enough for most messages. Add a schema for what a type can't say:
+
+| | Types | A schema |
+|---|---|---|
+| **Checks** | What a message looks like: `text` is a string. | Also what's allowed: `text` has at most 500 characters. |
+| **Changes the message** | Leaves out fields that you didn't declare. | Can change values too, such as `.trim()`. |
+| **You write** | The type. | The schema. Your types come from it. |
+| **Works with** | The Vite and the Next.js plugin. | Every setup. |
+
+```ts
+// Types
+new BroadcastChannel<{ text: string }>({ key: 'news' })
+
+// A schema
+const Message = z.object({ text: z.string().trim().max(500) })
+new BroadcastChannel({ key: 'news', schema: { message: Message } })
+```
+
+The names in `schema` say whose messages it checks:
+
+```ts
+// Everyone sends the same kind of message
+new BroadcastChannel({ key: 'news', schema: { message: Message } })
+await Room.getOrCreate(roomId, { schema: { message: Message } })
+
+// The page sends one kind, and your server sends another
+new Channel({ schema: { fromPage: Question, fromServer: Answer } })
+```
 
 ## In JavaScript, or without the plugin{#shield}
 

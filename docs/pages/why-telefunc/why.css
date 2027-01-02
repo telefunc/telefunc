@@ -58,7 +58,53 @@
   color: var(--dp-color-heading);
 }
 
+/* Questions in two columns, each above its answer */
+.doc-page .asked {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 40px;
+}
+.doc-page .asked p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.doc-page .asked strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+
 @media (max-width: 640px) {
+  .doc-page .asked {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  /* Each row is a block: what happens, then both answers below each other */
+  .doc-page .compared :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .doc-page .compared thead {
+    display: none;
+  }
+  .doc-page .compared tr {
+    padding-block: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .doc-page .compared td {
+    padding: 0;
+    border: 0;
+  }
+  .doc-page .compared td:nth-child(2) {
+    margin-block: 6px 2px;
+    color: var(--dp-color-muted);
+  }
+  .doc-page .compared td:nth-child(2)::before {
+    content: 'On a WebSocket: ';
+  }
+  .doc-page .compared td:nth-child(3)::before {
+    content: 'With Telefunc: ';
+  }
   .wide-picture .picture:first-child {
     display: none;
   }

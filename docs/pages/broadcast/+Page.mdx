@@ -81,7 +81,7 @@ Telefunc <Link href="/validation">checks</Link> what you `publish()` on the chan
 
 ### Rules for messages{#schema}
 
-For rules of your own, pass a schema in place of the type:
+For rules of your own, such as a length, pass a schema. Your types come from it:
 
 ```ts ts-only
 // Status.telefunc.ts
@@ -101,6 +101,8 @@ export async function onSyncStatus() {
   })
 }
 ```
+
+> **Types or a schema?** A type says what a message looks like, such as `string`, and Telefunc checks it for you. A schema also says what's allowed, such as at most 80 characters. <Link href="/validation#messages">See both</Link>.
 
 ## Send only the newest{#lossy-broadcast}
 
