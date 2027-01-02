@@ -285,11 +285,11 @@ const SET_ROOM_META: RoomOperation<'setRoomMeta', SetRoomMetaArgs, SetRoomMetaRe
     const raw = tx.cell(META_SEQ_CELL_KEY)
     let count = 0
     if (raw !== undefined) count = decodeCellCounter(raw).value
-    if (checkedAt !== undefined && checkedAt !== count) return { drop: false, conflict: true }
     // Read with `meta:seq`, which a first write writes with it, and the
     // flag a replace writes with it.
     const rawGen = tx.cell(META_GEN_CELL_KEY)
     const dropPending = tx.cell(META_DROP_PENDING_CELL_KEY) !== undefined
+    if (checkedAt !== undefined && checkedAt !== count) return { drop: false, conflict: true }
     if (raw === undefined) {
       let firstAttrs = attrs
       if (kind === 'merge') firstAttrs = mergeAttributes(created, attrs)

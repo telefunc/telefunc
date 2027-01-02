@@ -302,6 +302,8 @@ async function onCreateTypedRoom(roomId: string) {
   })
   allowAll(room)
   const user = { name: 'Guest', id: 'u1' }
+  await Room.updateMeta(room, { topic: 'first' })
+  await Room.updateMeta(room, { topic: 'second' })
   const roomMetaRefused = await Room.updateMeta(room, { topic: undefined }).then(() => false, isShieldValidationError)
   const guest: LocalParticipant<Member> = await room.join({ meta: user })
   return { room, guest, roomMetaRefused }
