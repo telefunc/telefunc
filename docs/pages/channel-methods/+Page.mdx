@@ -11,7 +11,7 @@ To send your first message, follow <Link href="/channel">the guide</Link>.
 
 import { Channel } from 'telefunc'
 
-const channel = new Channel<FromPage, FromServer>({ id, ack })
+const channel = new Channel<FromPage, FromServer>({ id, ack, schema })
 return channel.client // What the page gets
 ```
 
@@ -19,6 +19,7 @@ return channel.client // What the page gets
 |---|---|---|
 | `id` | A random UUID | A unique ID for the channel. |
 | `ack` | `false` | `true` makes each `send()` wait for the answer. For `sendBinary()`, set it per call. |
+| `schema` | | `{ fromPage?, fromServer? }`: a <Link href="/channel#schema">schema</Link> for the messages of each direction. |
 
 ## Methods
 

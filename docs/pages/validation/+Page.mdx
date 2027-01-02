@@ -28,7 +28,7 @@ await onNewTodo(42)
 <Checks>
 
 - It works for all your types, such as `{ title: string; tags?: string[] }`, and leaves out what they don't declare.
-- It also checks what the page sends to <Link href="/stream#returned-functions">functions you return</Link>, <Link href="/channel#typescript">channels</Link> and <Link href="/room#schema">rooms</Link>.
+- It also checks what is sent on a <Link href="/channel#schema">channel</Link>, a <Link href="/broadcast#schema">broadcast channel</Link> or in a <Link href="/room#schema">room</Link>, from the page and from your server, and what the page passes to <Link href="/stream#returned-functions">functions you return</Link>.
 - It also checks the calls that your server makes itself, and runs in development and in production.
 
 </Checks>

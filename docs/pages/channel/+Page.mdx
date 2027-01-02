@@ -67,7 +67,42 @@ const { board } = await channel.send({ from: 'e2', to: 'e4' }, { ack: true }) //
 showBoard(board)
 ```
 
-Your server <Link href="/validation">checks</Link> what the page sends against its type.
+Telefunc <Link href="/validation">checks each message</Link> against its type, from the page and from your server.
+
+### Rules for messages{#schema}
+
+For rules of your own, pass a schema. `fromPage` checks what the page sends, and `fromServer` what your server sends:
+
+```ts ts-only
+// Chess.telefunc.ts
+// Environment: server
+
+import { z } from 'zod'
+
+const Square = z.string().regex(/^[a-h][1-8]$/, 'There is no such square.')
+const Move = z.object({ from: Square, to: Square })
+
+// Inside onPlay()
+const channel = new Channel<FromPage, FromServer>({
+  schema: { fromPage: Move }, // [!code highlight]
+})
+```
+
+With `ack: true`, the page gets the message of your schema:
+
+```ts
+// Chess.ts
+// Environment: client
+
+import { ShieldValidationError } from 'telefunc/client'
+
+try {
+  await channel.send({ from: 'e2', to: 'e9' }, { ack: true })
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  showError(err.issues[0].message) // There is no such square.
+}
+```
 
 ### Wait for each answer{#ack}
 

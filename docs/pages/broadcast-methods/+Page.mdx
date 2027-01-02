@@ -35,6 +35,11 @@ export async function onSyncTheme() {
 }
 ```
 
+| Option | What it does |
+|---|---|
+| `key` | Who shares a key gets the same messages. |
+| `schema` | `{ message }`: a <Link href="/broadcast#schema">schema</Link> for what the page and your server `publish()` on it. |
+
 | Method | Description |
 |---|---|
 | `publish(data, { lossy? }?)` | Publish to every subscriber of the key. Returns a receipt. |

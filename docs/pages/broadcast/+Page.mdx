@@ -75,7 +75,32 @@ sync.subscribe((theme) => applyTheme(theme))
 themeButton.onclick = () => sync.publish('dark') // [!code highlight]
 ```
 
+Telefunc <Link href="/validation">checks</Link> what you `publish()` on the channel against its type, from the page and from your server.
+
 > Every page that gets the channel can send on its key. Between several people, or for what only your server may send, use a <Link href="/room#send-from-the-server">room</Link>.
+
+### Rules for messages{#schema}
+
+For rules of your own, pass a schema in place of the type:
+
+```ts ts-only
+// Status.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
+
+const Status = z.string().trim().max(80)
+
+export async function onSyncStatus() {
+  const user = getSignedInUser()
+  return new BroadcastChannel({
+    key: `status:${user.id}`,
+    schema: { message: Status }, // [!code highlight]
+  })
+}
+```
 
 ## Send only the newest{#lossy-broadcast}
 
