@@ -14,8 +14,10 @@ type Call = { start: number; end: number; name: string; ref: Ref; continuation: 
 async function readCalls(file: string, source: string, program: Program, reader: TypeReader): Promise<Call[]> {
   const { checker, compiled } = program
   const module = await compiled.getSourceFile(file)
+  let offset = 0
+  if (source.startsWith('\uFEFF')) offset = 1
   // The file on disk may already have changed since the bundler read it.
-  if (!module || module.text !== source) return []
+  if (!module || module.text !== source.slice(offset)) return []
   const calls: CallExpression[] = []
   function visit(node: Node): void {
     if (isCallExpression(node)) calls.push(node)
@@ -42,7 +44,8 @@ async function readCalls(file: string, source: string, program: Program, reader:
     }
     let name = call.expression.getText()
     if (isPropertyAccessExpression(call.expression)) name = call.expression.name.text
-    found.push({ start: expression.getStart(), end, name, ref, continuation })
+    const start = expression.getStart() + offset
+    found.push({ start, end: end + offset, name, ref, continuation })
   }
   return found
 
