@@ -1,7 +1,7 @@
 export { RoomChecks }
 
 import { isShieldValidationError, type ValueShield } from 'telefunc'
-import { assertSchema, checkSchema, isPromise, handleCallbackBug, mapMaybePromise } from 'telefunc/__internal'
+import { assertSchema, checkSchema, handleCallbackBug, isPromise, mapMaybePromise } from 'telefunc/__internal'
 import { freezeMeta } from '../shared/freezeMeta.js'
 import { assertKnownOptions, isRecord, ownMetadata } from '../shared/arguments.js'
 import type { ParticipantMeta, PresenceState, RoomSchema } from '../types.js'
@@ -11,27 +11,21 @@ assertIsNotBrowser()
 
 /** What one handle accepts. The plugin checks the values the schemas produce. */
 class RoomChecks {
-  static readonly empty = new RoomChecks({})
-
-  private constructor(
-    readonly schema: RoomSchema,
-    private readonly types: ValueShield[] = [],
+  constructor(
+    readonly schema: RoomSchema = {},
+    public types?: ValueShield,
   ) {}
 
   static from(schema: RoomSchema | undefined): RoomChecks {
-    if (schema === undefined) return RoomChecks.empty
+    if (schema === undefined) return new RoomChecks()
     assertUsage(isRecord(schema), 'Room options.schema should be an object')
     assertKnownOptions(schema, ['message', 'presence', 'meta'], 'Room schema')
     for (const [name, field] of Object.entries(schema)) assertSchema(field, `Room schema.${name}`)
     return new RoomChecks({ ...schema })
   }
 
-  withTypes(shield: ValueShield): RoomChecks {
-    // A helper can return the same room on every call.
-    for (const known of this.types) {
-      if (['data', 'meta', 'presence'].every((name) => known.getType(name) === shield.getType(name))) return this
-    }
-    return new RoomChecks(this.schema, [...this.types, shield])
+  forPage(shield: ValueShield): RoomChecks {
+    return new RoomChecks(this.schema, shield)
   }
 
   message(value: unknown): unknown {
@@ -41,12 +35,12 @@ class RoomChecks {
   }
 
   private checkTypes<T>(name: string, value: T): T {
-    for (const shield of this.types) value = shield.check(name, value)
+    if (this.types) return this.types.check(name, value)
     return value
   }
 
   get checksMeta(): boolean {
-    return this.schema.meta !== undefined || this.types.some((shield) => shield.has('meta'))
+    return this.schema.meta !== undefined || this.types?.has('meta') === true
   }
 
   async meta(meta: ParticipantMeta): Promise<ParticipantMeta> {

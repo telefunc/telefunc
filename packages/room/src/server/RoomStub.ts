@@ -124,7 +124,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   constructor({ room, roster, end, shield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
-    this.checks = room.checks.withTypes(shield)
+    this.checks = room.checks.forPage(shield)
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)

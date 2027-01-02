@@ -59,11 +59,10 @@ type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: numb
 type Data = { user: User; roles?: Map<string, { name: string }> }
 class Doc {
   declare readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never }
-  shield?: ValueShield
-  [CHECKED_BY_TYPES](shield: ValueShield) { this.shield = shield }
+  readonly [CHECKED_BY_TYPES]: { types?: ValueShield } = {}
 }
 async function open() { return new Doc() }
-export async function onOpen() { return (await open()).shield?.check('data', {}) }
+export async function onOpen() { return (await open())[CHECKED_BY_TYPES].types?.check('data', {}) }
 export async function onCall(doc: Doc) {}`,
   )
   const { onCall, onOpen } = await load('marker.telefunc.ts')

@@ -1,6 +1,6 @@
 export { ServerLocalParticipant }
 
-import { CHECKED_BY_TYPES, type CheckedByTypes, type ValueShield, handleCallbackBug } from 'telefunc/__internal'
+import { CHECKED_BY_TYPES, type CheckedByTypes, handleCallbackBug } from 'telefunc/__internal'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
@@ -19,7 +19,7 @@ import { ParticipantBase } from '../shared/ParticipantBase.js'
 import { RoomParticipantStub } from './RoomParticipantStub.js'
 import type { StubEndpoint } from './pageRequests.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import type { RoomChecks } from './RoomChecks.js'
+import { RoomChecks } from './RoomChecks.js'
 import type { Sender, PresenceState } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
 assertIsNotBrowser()
@@ -40,7 +40,7 @@ type ServerLocalParticipantOptions = {
  *  acts go to its room's writes. */
 class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements CheckedByTypes {
   readonly [SERVER_PARTICIPANT_BRAND] = true
-  checks: RoomChecks
+  readonly checks: RoomChecks
   private metaMirror: MetaMirror | null = null
   /** The client holding this participant, which its inbox forwards to
    *  instead of local listeners. */
@@ -51,11 +51,11 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements Chec
   constructor({ room, participant, incomingDemand }: ServerLocalParticipantOptions) {
     super({ participant, rewinds: room.model.metaRewinds, link: room })
     this.incomingDemand = incomingDemand
-    this.checks = room.checks
+    this.checks = new RoomChecks(room.checks.schema, room.checks.types)
   }
 
-  [CHECKED_BY_TYPES](shield: ValueShield): void {
-    this.checks = this.checks.withTypes(shield)
+  get [CHECKED_BY_TYPES]() {
+    return this.checks
   }
 
   static isServerLocalParticipant(value: unknown): value is ServerLocalParticipant {

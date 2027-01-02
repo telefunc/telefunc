@@ -1,6 +1,6 @@
 export { ServerRoom, roomOf }
 
-import { CHECKED_BY_TYPES, type CheckedByTypes, type ValueShield } from 'telefunc/__internal'
+import { CHECKED_BY_TYPES, type CheckedByTypes } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertKnownOptions } from '../shared/arguments.js'
@@ -32,8 +32,8 @@ class ServerRoom extends RoomView implements Room, CheckedByTypes {
     rooms.set(handle.state, this)
   }
 
-  [CHECKED_BY_TYPES](shield: ValueShield): void {
-    this.handle.checks = this.handle.checks.withTypes(shield)
+  get [CHECKED_BY_TYPES]() {
+    return this.handle.checks
   }
 
   static isServerRoom(value: unknown): value is ServerRoom {

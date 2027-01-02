@@ -88,7 +88,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private readonly localParticipants = new Map<string, ServerLocalParticipant>()
   private readonly admissions: Admissions
   readonly writes: RoomWrites
-  checks = RoomChecks.empty
+  checks = new RoomChecks()
 
   private readonly lanePlan: LanePlan
   private readonly roster: RosterStream
