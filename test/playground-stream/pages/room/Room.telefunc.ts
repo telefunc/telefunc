@@ -141,7 +141,17 @@ export {
 }
 
 import { Buffer } from 'node:buffer'
-import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug, shield } from 'telefunc'
+import {
+  Abort,
+  Broadcast,
+  BroadcastChannel,
+  config,
+  getContext,
+  getRawContext,
+  isShieldValidationError,
+  onBug,
+  shield,
+} from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
 import { Room, type LocalParticipant, type ParticipantMeta } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
@@ -292,7 +302,8 @@ async function onCreateTypedRoom(roomId: string) {
   })
   allowAll(room)
   const user = { name: 'Guest', id: 'u1' }
-  return { room, guest: await room.join({ meta: user }) }
+  const roomMetaRefused = await Room.updateMeta(room, { topic: undefined }).then(() => false, isShieldValidationError)
+  return { room, guest: await room.join({ meta: user }), roomMetaRefused }
 }
 
 /** A ban ends the call. Other refusals leave the room open. */

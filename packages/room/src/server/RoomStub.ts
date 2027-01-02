@@ -208,7 +208,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') {
-      const meta = await this.checks.meta(req.meta)
+      const meta = await this.checks.meta('page', req.meta)
       const joined = await this.room.joinStubMember(this, { ...req, meta })
       if (meta === req.meta) return joined
       return { ...joined, meta }

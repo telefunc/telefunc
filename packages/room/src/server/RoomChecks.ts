@@ -1,7 +1,7 @@
 export { RoomChecks }
 
 import { isShieldValidationError, type ValueShield } from 'telefunc'
-import { checkMessage, checkSchema, checkSyncSchema } from 'telefunc/__internal'
+import { checkMessage, checkSchema, checkSyncSchema, throwValidationError } from 'telefunc/__internal'
 import type { Actor } from './PageRules.js'
 import { freezeMeta } from '../shared/freezeMeta.js'
 import { isRecord, ownDelivered, ownMetadata } from '../shared/arguments.js'
@@ -15,6 +15,7 @@ class RoomChecks {
   constructor(
     readonly schema: RoomSchema = {},
     readonly types?: ValueShield,
+    private readonly metaTypes: ValueShield | null = types ?? null,
   ) {}
 
   forJoin(types?: ValueShield): RoomChecks {
@@ -22,22 +23,31 @@ class RoomChecks {
     return new RoomChecks(this.schema, types)
   }
 
+  forHost(types?: ValueShield): RoomChecks {
+    const { message, presence } = this.schema
+    return new RoomChecks({ message, presence }, this.types, types ?? null)
+  }
+
+  get checksMeta() {
+    return this.schema.meta !== undefined || this.metaTypes?.has('meta') === true
+  }
+
   message(sender: Actor, value: unknown): unknown {
     return checkMessage(sender, this.types, 'data', value, this.schema.message)
   }
 
-  private checkTypes<T>(name: string, value: T): T {
-    if (this.types) return this.types.check(name, value)
-    return value
-  }
-
-  async meta(meta: ParticipantMeta): Promise<ParticipantMeta> {
-    if (this.schema.meta) {
-      const parsed = await checkSchema(this.schema.meta, ownDelivered(meta), 'participant metadata')
-      assertUsage(isRecord(parsed), 'Room schema.meta should return an object')
-      meta = ownMetadata(parsed)
+  async meta(sender: Actor, meta: ParticipantMeta): Promise<ParticipantMeta> {
+    try {
+      if (this.schema.meta) {
+        const parsed = await checkSchema(this.schema.meta, ownDelivered(meta), 'participant metadata')
+        assertUsage(isRecord(parsed), 'Room schema.meta should return an object')
+        meta = ownMetadata(parsed)
+      }
+      if (this.metaTypes) meta = this.metaTypes.check('meta', meta)
+      return freezeMeta(meta)
+    } catch (error) {
+      throwValidationError(sender, error)
     }
-    return freezeMeta(this.checkTypes('meta', meta))
   }
 
   /** Like a refusal by the presence rule, a refusal here leaves the last presence in place. */
@@ -48,7 +58,8 @@ class RoomChecks {
         assertUsage(isRecord(parsed), 'Room schema.presence should return an object')
         state = ownDelivered(parsed)
       }
-      return this.checkTypes('presence', state)
+      if (this.types) state = this.types.check('presence', state)
+      return state
     } catch (error) {
       if (isShieldValidationError(error)) return undefined
       throw error

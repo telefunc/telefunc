@@ -772,7 +772,7 @@ function Room() {
 
       {scenario('shield', null, 'Shielded publish', async () => {
         const roomId = `e2e-shield:${crypto.randomUUID()}`
-        const { room, guest } = await onCreateTypedRoom(roomId)
+        const { room, guest, roomMetaRefused } = await onCreateTypedRoom(roomId)
         const change = { name: 'Renamed', extra: 'undeclared' }
         await guest.updateMeta(change)
         // @ts-expect-error The meta has no `name`.
@@ -813,6 +813,7 @@ function Room() {
           return {
             result: {
               guest: guest.meta,
+              roomMetaRefused,
               joinBadError,
               metaBadError,
               okAck,

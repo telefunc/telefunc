@@ -28,7 +28,7 @@ import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
 import type { CheckedByTypes, TELEFUNC_SHIELDS, ValueShield } from 'telefunc/__internal'
-import { ownSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
+import { checkMessage, ownSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -230,12 +230,14 @@ function host<
 >(
   room: Room<M, P, Pub, Pres>,
   run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<Partial<H>, Pub, Pres>) => StopHost | Promise<StopHost>,
-): Promise<RemoteParticipant<Partial<H>, Pub, Pres>>
+): Promise<RemoteParticipant<Partial<H>, Pub, Pres> & { readonly [TELEFUNC_SHIELDS]: { meta: Partial<H> } }>
 async function host(
+  this: CheckedByTypes | undefined,
   room: Room,
   run: (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>,
 ): Promise<RemoteParticipant> {
-  return await withStatics((statics) => statics.host(room, run))
+  const types = this?.[CHECKED_BY_TYPES]
+  return await withStatics((statics) => statics.host(room, run, types))
 }
 
 type RoomOpening = { schema?: RoomSchema; types?: ValueShield }
@@ -250,7 +252,8 @@ function normalizeRoomOptions(options: RoomOptions | undefined, types?: ValueShi
   const departureTimeout = options?.departureTimeout ?? defaults.departureTimeout
   assertRoomTimeout(emptyTimeout, 'options.emptyTimeout')
   assertRoomTimeout(departureTimeout, 'options.departureTimeout')
-  return { meta: ownMetadata(meta), emptyTimeout, departureTimeout, schema: roomSchema(options?.schema), types }
+  const checked = checkMessage('server', types, 'roomMeta', meta)
+  return { meta: ownMetadata(checked), emptyTimeout, departureTimeout, schema: roomSchema(options?.schema), types }
 }
 
 function roomSchema(schema?: RoomSchema) {
@@ -267,11 +270,11 @@ const Room: RoomStatic = {
   list,
   setMeta: async (room, meta) => {
     const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
-    await withStatics((statics) => statics.setMeta(roomIdOf(room), owned))
+    await withStatics((statics) => statics.setMeta(room, owned))
   },
   updateMeta: async (room, meta) => {
     const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
-    await withStatics((statics) => statics.updateMeta(roomIdOf(room), owned))
+    await withStatics((statics) => statics.updateMeta(room, owned))
   },
   close: async (room) => withStatics((statics) => statics.close(roomIdOf(room))),
   removeParticipant,

@@ -1,7 +1,7 @@
 export { HostRun }
-export type { RunHost, StopHost }
+export type { RunHost, StopHost, HostCall }
 
-import { handleCallbackBug, withoutContext } from 'telefunc/__internal'
+import { handleCallbackBug, withoutContext, type ValueShield } from 'telefunc/__internal'
 import type { MemberSnapshot } from '../../shared/protocol.js'
 import type { LocalParticipant, Room } from '../../types.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -14,6 +14,8 @@ assertIsNotBrowser()
 type StopHost = (() => unknown) | void
 /** What the app gives `Room.host()`. */
 type RunHost = (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>
+
+type HostCall = { handle: RoomHandle; run: RunHost; types?: ValueShield }
 
 /** One run of the room's host on this server, on a room handle of its own: what the app
  *  listens to through it, and whoever it joins, goes with the run. */
@@ -29,11 +31,11 @@ class HostRun {
   private cleanup: StopHost = undefined
   private ended = false
 
-  constructor(owner: RoomHandle, app: RunHost) {
-    this.app = app
+  constructor({ handle: owner, run, types }: HostCall) {
+    this.app = run
     this.room = owner.replica.handle({ checks: owner.checks, claim: this.claim })
     this.handle = ServerRoom.handleOf(this.room)
-    this.host = this.handle.holdHost()
+    this.host = this.handle.holdHost(types)
   }
 
   /** Runs the app's function. */

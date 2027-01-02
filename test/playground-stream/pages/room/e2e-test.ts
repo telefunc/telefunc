@@ -704,6 +704,7 @@ function testRoom(lane: LaneView) {
   testRoomGuard()
   testRoomScenario<{
     guest: object
+    roomMetaRefused: boolean
     okAck: boolean
     joinBadError: string | null
     metaBadError: string | null
@@ -715,6 +716,7 @@ function testRoom(lane: LaneView) {
   }>('shield', 'room: the declared types are shielded at runtime', (r) => {
     expect(r.guest).deep.equal({ name: 'Renamed', id: 'u1' })
     expect(r.okAck).toBe(true)
+    expect(r.roomMetaRefused).toBe(true)
     expect(r.joinBadError).toBe('ShieldValidationError')
     expect(r.metaBadError).toBe('ShieldValidationError')
     // The generated shield rejects malformed ingress through the publish promise.

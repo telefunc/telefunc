@@ -10,12 +10,9 @@ import { reportRoomError } from '../common/reportRoomError.js'
 import type { RoomHandle } from '../RoomHandle.js'
 import { releaseHost, takeHost } from '../store/host.js'
 import { readMembersById } from '../store/roster.js'
-import { HostRun, type RunHost } from './HostRun.js'
+import { HostRun, type HostCall } from './HostRun.js'
 import { HostSlot } from './HostSlot.js'
 assertIsNotBrowser()
-
-/** A `Room.host()` call: the handle it was made with, and what it runs. */
-type HostCall = { handle: RoomHandle; run: RunHost }
 
 /** This server's part in running the room's host, once `Room.host()` was called here. */
 class RoomHost extends HostSlot<HostRecord, HostRun> {
@@ -30,15 +27,15 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   }
 
   /** `Room.host()`: resolves once the host is known, and its run started if it is here. */
-  async standBy(handle: RoomHandle, run: RunHost): Promise<void> {
+  async standBy(call: HostCall): Promise<void> {
     const isFirst = this.standingBy === null
-    this.standFor({ handle, run })
+    this.standFor(call)
     try {
       if (this.taking || (!this.run && (isFirst || this.isVacant))) {
         await this.take(null)
       }
     } catch (error) {
-      if (this.isFor(handle)) this.withdraw()
+      if (this.isFor(call.handle)) this.withdraw()
       throw error
     }
   }
@@ -88,7 +85,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
 
   protected newRun(): HostRun {
     assert(this.standingBy !== null)
-    return new HostRun(this.standingBy.handle, this.standingBy.run)
+    return new HostRun(this.standingBy)
   }
 
   protected async takeFor(store: RoomStore, run: HostRun, gone: string | null): Promise<HostRecord> {

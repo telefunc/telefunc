@@ -159,7 +159,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** Null for a join with `unique: 'reject'` whose identity is taken. */
   async admitParticipant(store: RoomStore, options: NormalizedJoinOptions, checks = this.checks) {
-    const meta = await checks.meta(options.meta)
+    const meta = await checks.meta('server', options.meta)
     return this.admitChecked(store, { ...options, meta, checks })
   }
 
@@ -184,11 +184,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */
-  holdHost(): ServerLocalParticipant {
+  holdHost(types?: ValueShield): ServerLocalParticipant {
     const id = this.replica.incarnation.inc
     const host = new ServerLocalParticipant({
       room: this,
-      checks: this.checks,
+      checks: this.checks.forHost(types),
       participant: { id, meta: {}, selfDelivery: true, identity: null },
       incomingDemand: this.incomingDemand,
     })

@@ -138,13 +138,11 @@ class RoomWrites {
     const rule = pageRule(this.owner, 'meta', member.actor)
     const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
     return this.inCallOrder(turn, async (_, admitted) => {
-      const isHost = id === this.incarnation.inc
-      const checksMeta = member.checks.schema.meta || member.checks.types?.has('meta')
-      if (rule || (!isHost && checksMeta)) {
+      if (rule || member.checks.checksMeta) {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
-        const checked = await member.checks.meta(proposed)
+        const checked = await member.checks.meta(member.actor, proposed)
         // A schema or a change of union member can remove fields outside the patch.
         if (member.checks.schema.meta || checked !== proposed) write = { replace: checked }
         if (rule) await rule(sender, metaAfter(sender.meta, write))

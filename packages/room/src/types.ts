@@ -42,9 +42,10 @@ export type {
 import type { ChannelPublishInfo } from 'telefunc/client'
 import type { SchemaFor, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
-type RoomShield<P, Pub, Pres> = {
+/** The plugin reads these types for writes through a room or participant. */
+type RoomShield<P, Pub, Pres, M = unknown> = {
   readonly [TELEFUNC_SHIELDS]: {
+    roomMeta: M
     meta: P
     data: Pub
     presence: Pres
@@ -428,7 +429,7 @@ type Room<
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
   ): () => void
-} & RoomShield<P, Pub, Pres>
+} & RoomShield<P, Pub, Pres, M>
 
 /** Your returnable participant handle, returned by `join()`. */
 interface LocalParticipant<

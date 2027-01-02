@@ -84,8 +84,8 @@ const roomStatics = {
   host: hostRoom,
   join: joinRoom,
   list: listRooms,
-  setMeta: (id: string, meta: RoomMeta) => writeMeta(id, { replace: meta }),
-  updateMeta: (id: string, meta: RoomMeta) => writeMeta(id, { merge: meta }),
+  setMeta: (room: RoomOrId, meta: RoomMeta) => writeMeta(room, { replace: meta }),
+  updateMeta: (room: RoomOrId, meta: RoomMeta) => writeMeta(room, { merge: meta }),
   close: closeRoom,
   removeParticipant,
   publish: publishToRoom,
@@ -264,18 +264,21 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
 }
 
 // The new meta is already saved. A failed cleanup must leave the write successful.
-async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
+async function writeMeta(target: RoomOrId, write: RoomMetaWrite): Promise<void> {
+  const id = roomIdOf(target)
+  let types
+  if (ServerRoom.isServerRoom(target)) types = ServerRoom.handleOf(target).checks.types
   const store = getRoomPlane().call()
   const room = await requireRoom(store, id)
-  const dropLeft = await writeRoomMeta(store, id, room, write)
+  const dropLeft = await writeRoomMeta(store, id, room, write, types)
   if (dropLeft) await dropReplacedMetaGenerations(getRoomPlane().direct, room).catch(reportRoomError)
 }
 
-async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
+async function hostRoom(room: Room, run: RunHost, types?: ValueShield): Promise<RemoteParticipant> {
   assertUsage(ServerRoom.isServerRoom(room), 'Room.host() expects a room obtained from Room.get()/Room.create()')
   assertUsage(typeof run === 'function', 'Room.host() expects a function that runs the host')
   const handle = ServerRoom.handleOf(room)
-  await handle.replica.host.standBy(handle, run)
+  await handle.replica.host.standBy({ handle, run, types })
   const host = handle.remotes.get(handle.replica.incarnation.inc)
   if (host === null) throw roomClosedError(room.id)
   return host
