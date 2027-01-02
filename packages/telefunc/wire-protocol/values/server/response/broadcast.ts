@@ -13,7 +13,7 @@ const broadcastReplacer: ReplacerType<BroadcastContract, ServerReplacerContext> 
   },
   replace(broadcast, context) {
     context.registerChannel(broadcast._end)
-    if (!broadcast._end._wasRegistered) broadcast._shield = context.shield
+    if (!broadcast._end._wasRegistered) context.shield.attachTo(broadcast)
     const { maxFrameBytes } = context
     return {
       metadata: { channelId: broadcast.id, key: broadcast.key, maxFrameBytes },

@@ -46,7 +46,7 @@ export {
 }
 
 import { Buffer } from 'node:buffer'
-import { Abort, Broadcast, BroadcastChannel, onBug } from 'telefunc'
+import { isShieldValidationError, Abort, Broadcast, BroadcastChannel, onBug } from 'telefunc'
 import { addBackendFault, pendingBackendFaults } from '../../failing-backend'
 import { prepareBroadcastApi } from './broadcastApiProbe'
 import { cleanupState } from '../../cleanup-state'
@@ -100,11 +100,18 @@ async function onBinaryBroadcastPair() {
  *  - invalid payload rejects the client's `publish()` with a shield error and is not delivered. */
 async function onBroadcastShieldClient() {
   const room = new BroadcastChannel<{ text: string }>({ key: `shield-test:${crypto.randomUUID()}` })
+  let serverRefused = false
+  try {
+    // @ts-expect-error The server checks its first message before the page gets the channel.
+    await room.publish({ text: 123 })
+  } catch (error) {
+    serverRefused = isShieldValidationError(error)
+  }
   const received: Array<{ text: string }> = []
   room.subscribe((msg) => {
     received.push(msg)
   })
-  return { room, getReceived: async () => received }
+  return { room, serverRefused, getReceived: async () => received }
 }
 
 /** Client subscribes to binary broadcast, server publishes frames. Tests client-side subscribeBinary.

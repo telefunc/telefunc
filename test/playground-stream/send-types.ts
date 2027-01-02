@@ -3,7 +3,7 @@
 export { serverSendTypes, pageSendTypes, channelIdTypes, functionTypes, schemaTypes }
 
 import { expectTypeOf } from 'vitest'
-import { Channel, shield, type ClientChannel } from 'telefunc'
+import { BroadcastChannel, Channel, shield, type ClientChannel } from 'telefunc'
 
 /** A generic helper forwards its data to an untyped channel, and a typed channel refuses bytes. */
 function serverSendTypes(channel: Channel, chat: Channel<never, { text: string }>) {
@@ -56,6 +56,11 @@ function functionTypes() {
 
 function schemaTypes() {
   const { string, number } = shield.type
+  const notices = new BroadcastChannel({ key: 'notices', schema: { message: { text: string } } })
+  // @ts-expect-error The schema requires a string.
+  void notices.publish({ text: 1 })
+  // @ts-expect-error The schema must match the declared type.
+  new BroadcastChannel<number>({ key: 'notices', schema: { message: string } })
   const channel = new Channel({ ack: true, schema: { fromPage: string, fromServer: { id: number } } })
   expectTypeOf(channel.send({ id: 1 })).toEqualTypeOf<Promise<unknown>>()
   expectTypeOf(channel.client.send('x')).toEqualTypeOf<Promise<unknown>>()

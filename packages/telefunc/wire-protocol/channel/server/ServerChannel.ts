@@ -4,6 +4,7 @@ export type { PublishAckReqFrame }
 import type {
   ChannelBase,
   ChannelShield,
+  MessageSchema,
   ChannelAck,
   ClientChannel,
   ChannelCloseCallback,
@@ -35,7 +36,6 @@ import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { checkMessage } from '../../../node/server/shield/checkMessage.js'
 import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
-import type { SchemaFor, ShieldArg } from '../../../node/server/shield/schema/StandardSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
@@ -154,9 +154,6 @@ type Attachment =
   | { tag: 'attached'; mux: ChannelMux; replay: ServerReplay; peer: IndexedPeer }
   | { tag: 'retained'; mux: ChannelMux; replay: ServerReplay }
   | { tag: 'released' }
-
-// Infer a field map directly from T, and check a function's schema against its message.
-type MessageSchema<T> = (SchemaFor<T> | ShieldArg) & SchemaFor<ChannelData<T>>
 
 type ChannelOptions<In = unknown, Out = unknown> = {
   ack?: boolean

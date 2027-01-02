@@ -37,7 +37,7 @@ class TableMaker {
     const entry = this.types[ref]?.definition
     if (typeof entry !== 'object' || entry.kind !== 'shielded') return false
     if (method === 'created') {
-      if (entry.value !== 'channel') return false
+      if (entry.value !== 'channel' && entry.value !== 'broadcast') return false
       if (Object.values(entry.shields).every((part) => part === 'any')) return false
     } else if (entry.value !== 'instance') return false
     const pending = new Set(Object.values(entry.shields))

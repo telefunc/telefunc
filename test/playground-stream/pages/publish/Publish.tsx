@@ -55,6 +55,7 @@ import { onStartupBytes, onStartupOrder, onStartupOverload } from './StartupBroa
 import { parseChannelTransports } from '../../laneEnv'
 
 type ShieldState = {
+  serverRefused: boolean | null
   validReceiptKey: string | null
   validReceived: Array<{ text: string }> | null
   invalidThrew: boolean | null
@@ -65,6 +66,7 @@ type ShieldState = {
 function Publish() {
   const [result, setResult] = useState<string>('')
   const [shieldState, setShieldState] = useState<ShieldState>({
+    serverRefused: null,
     validReceiptKey: null,
     validReceived: null,
     invalidThrew: null,
@@ -573,7 +575,7 @@ function Publish() {
       <button
         id="test-broadcast-shield"
         onClick={async () => {
-          const { room, getReceived } = await onBroadcastShieldClient()
+          const { room, getReceived, serverRefused } = await onBroadcastShieldClient()
           await room.opened
 
           // Valid publish: matches `{ text: string }` — server validates, fans out, resolves with receipt.
@@ -586,6 +588,7 @@ function Publish() {
           }
           setShieldState((s) => ({
             ...s,
+            serverRefused,
             validReceiptKey: validAck.key,
             validReceived,
           }))
