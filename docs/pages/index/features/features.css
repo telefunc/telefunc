@@ -1,0 +1,104 @@
+.features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 36px var(--space);
+}
+.landing .features a {
+  display: block;
+  height: 100%;
+  border-radius: 16px;
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+.features .picture {
+  content-visibility: auto;
+  aspect-ratio: auto 320 / 152;
+}
+.features .room-grid {
+  fill: #ffffff24;
+}
+.features [data-person='Leo'] {
+  --person: #228557;
+}
+.features [data-person='Ben'] {
+  --person: #2f6fed;
+}
+.features [data-person='Mia'] {
+  --person: #7a4ff0;
+}
+.features [data-person] {
+  fill: var(--person);
+}
+.features [data-person] text {
+  fill: white;
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.features strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.025em;
+  color: var(--dp-color-heading);
+}
+.features strong::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+.features a span {
+  display: block;
+  margin-top: 4px;
+  text-wrap: pretty;
+}
+.feature-soon {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  grid-column: 1 / -1;
+  padding-top: 16px;
+  border-top: 1px solid var(--edge);
+  font-size: 15px;
+  color: var(--dp-color-muted);
+}
+.feature-soon em {
+  margin-left: auto;
+  font-style: normal;
+}
+@media (hover: hover) {
+  .features a:hover strong::after {
+    transform: translateX(4px) rotate(45deg);
+  }
+}
+.landing .features a:focus-visible {
+  outline-offset: 6px;
+}
+.landing .features a:active {
+  transform: scale(0.98);
+}
+@media (max-width: 1000px) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 28px;
+  }
+  .features strong {
+    margin-top: 12px;
+  }
+  .feature-soon span {
+    display: none;
+  }
+}

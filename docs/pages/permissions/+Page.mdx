@@ -1,121 +1,44 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
-## Basics
+Anyone can call your telefunctions, with any ID. Check whose it is:
 
-Permissions are implemented by using `throw Abort()` and `return`:
-
-```ts
+```ts ts-only
 // TodoItem.telefunc.ts
 // Environment: server
 
-export { onTextChange }
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-import { getContext, Abort } from 'telefunc'
-
-async function onTextChange(id: string, text: string) {
-  const { user } = getContext()
-  if (!user) {
-    // Return `notLoggedIn: true` so that the frontend can redirect the user to the login page
-    return { notLoggedIn: true }
-  }
-
-  const todoItem = await Todo.findOne({ id })
-  if (!todoItem) {
-    // `throw Abort()` corresponds to "403 Forbidden" of classical APIs
-    throw Abort()
-  }
-
-  // You can easily programmatically implement advanced permissions such
-  // as "only allow the author or admins to modify a to-do item".
-  if (todoItem.authorId !== user.id && !user.isAdmin) {
-    throw Abort()
-  }
-  await todoItem.update({ text })
+export async function onTodoTextUpdate(id: number, text: string) {
+  const user = getSignedInUser()
+  const todo = await db.todos.get(id)
+  if (!todo) throw Abort()
+  // Only the author and admins can change a to-do
+  if (todo.userId !== user.id && !user.isAdmin) throw Abort()
+  await db.todos.update(id, { text })
 }
 ```
 
-In general, use `throw Abort()` upon permission denials but, sometimes, the frontend needs to know why the telefunction call failed:
-in this example `{ notLoggedIn: true }` is returned instead of `throw Abort()` so that the frontend can perform a redirection:
+<Link href="/Abort">`throw Abort()`</Link> is the "403 Forbidden" of a REST API.
 
-```tsx
-// TodoItem.tsx
-// Environment: client
+A <Link href="/live">live query</Link> runs your telefunction again for each update, and its checks with it.
 
-import { onTextChange } from './TodoItem.telefunc'
+## Share a check across functions{#getcontext-wrapping}
 
-async function onChange(id: string, text: string) {
-  const res = await onTextChange(id, text)
-  if (res?.notLoggedIn) {
-    // Redirect user to login page
-    window.location.href = '/login'
-  }
-}
+Write it once, in a helper like <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link>, and call it first:
 
-function TodoItem({ id, text }: { id: string; text: string }) {
-  return (
-    <input
-      input="text"
-      value={text}
-      onChange={async (ev) => await onChange(id, ev.target.value)}
-    />
-  )
-}
-```
-
-> You can use the same `getContext()` and `throw Abort()` pattern <Link href="/stream#authorization">to protect streams</Link>.
-
-
-## `getContext()` wrapping
-
-To implement permission logic once and re-use it, you can define a `getContext()` wrapper:
-
-```ts
-// components/TodoItem.telefunc.ts
+```ts ts-only
+// getAdmin.ts
 // Environment: server
 
-export { onTextChange }
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-import { getUser } from '../auth/getUser'
-
-function onTextChange(id: string, text: string) {
-  const user = getUser()
-  /* ... */
-}
-```
-
-```ts
-// auth/getUser.ts
-// Environment: server
-
-// Note that getUser() isn't a telefunction: it's a wrapper around getContext()
-export { getUser }
-
-import { getContext, Abort } from 'telefunc'
-
-function getUser() {
-  const { user } = getContext()
-  if (!user) {
-    throw Abort({ notLoggedIn: true })
-  }
+export function getAdmin() {
+  const user = getSignedInUser()
+  if (!user.isAdmin) throw Abort()
   return user
 }
 ```
 
-```ts
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  if (err.abortValue.notLoggedIn) {
-    // Redirect user to login page
-    window.location.href = '/login'
-  }
-})
-```
-
-## See also
-
- - <Link href="/onAbort" />
- - <Link href="/Abort" />
- - <Link href="/getContext" />
+In a <Link href="/room#control-who-can-join-and-post">room</Link> or a <Link href="/yjs#control-who-can-edit">shared document</Link>, you also decide what each person can do. You can <Link href="/room#remove-a-participant">remove someone from a room</Link>.

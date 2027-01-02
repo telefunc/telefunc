@@ -1,0 +1,21 @@
+:::Choice{#React}
+```tsx
+// pages/index/+Page.tsx
+
+export { default } from './TodoList'
+```
+:::
+
+:::Choice{#Vue}
+```html
+<!-- pages/index/+Page.vue -->
+
+<script setup lang="ts">
+import TodoList from './TodoList.vue'
+</script>
+
+<template>
+  <TodoList />
+</template>
+```
+:::

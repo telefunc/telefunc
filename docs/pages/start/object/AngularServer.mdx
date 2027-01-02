@@ -1,0 +1,16 @@
+Answer the calls, before the part that renders your pages:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './app/telefunctions' // [!code highlight]
+
+const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
+
+app.use(async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
+```

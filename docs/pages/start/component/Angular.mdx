@@ -1,0 +1,18 @@
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { Component } from '@angular/core'
+import { onNewTodo } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: '<button (click)="add()">Add bread</button>',
+})
+export class TodoList {
+  async add() {
+    const todos = await onNewTodo('Buy bread') // [!code highlight]
+    alert(todos.map((todo) => todo.text).join(', '))
+  }
+}
+```

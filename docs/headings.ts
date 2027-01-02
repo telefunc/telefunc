@@ -7,8 +7,11 @@ import type {
   Config,
   HeadingDefinition,
   HeadingDetachedDefinition as HeadingDetachedDefinition_,
-} from '@brillout/docpress'
-import { iconScroll, iconEyes, iconGear, iconSeedling } from '@brillout/docpress' with { type: 'vike:pointer' }
+} from '@gemstack/docpress'
+import iconApi from './icons/nav/api.svg'
+import iconDemos from './icons/nav/demos.svg'
+import iconGuides from './icons/nav/guides.svg'
+
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {
   category: CategoryNames | 'Miscellaneous'
 }
@@ -18,23 +21,21 @@ type HeadingsURL = ExtractHeadingUrl<(typeof headings)[number]> | ExtractHeading
 type ExtractCategoryName<C> = C extends { name: infer N extends string } ? N : C extends string ? C : never
 type CategoryNames = ExtractCategoryName<(typeof categories)[number]>
 
-const categories = [
-  'Guides',
-  'Guides (more)',
-  'API',
-  'Get Started',
-  'Overview',
-  'Miscellaneous',
-] as const satisfies Config['categories']
+const categories = ['Docs', 'API', 'Demos', 'Miscellaneous'] as const satisfies Config['categories']
 
-const headingsDetached = [...migrations(), ...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
+const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
+  // #region Docs
   {
     level: 1,
-    title: 'Learn',
-    titleIcon: iconEyes,
-    color: '#bd55dd',
+    title: 'Docs',
+    titleIcon: iconGuides,
+    color: '#ffd511',
+  },
+  {
+    level: 4,
+    title: 'Get started',
   },
   {
     level: 2,
@@ -44,84 +45,37 @@ const headings = [
   },
   {
     level: 2,
-    title: 'RPC',
-    url: '/RPC',
+    title: 'Why Telefunc?',
+    url: '/why-telefunc',
   },
   {
     level: 2,
-    title: 'RPC vs GraphQL/REST',
-    url: '/RPC-vs-GraphQL-REST',
-  },
-  {
-    level: 1,
-    title: 'Get Started',
-    titleIcon: iconSeedling,
-    color: '#74d717',
+    title: 'Installation',
+    url: '/start',
   },
   {
     level: 4,
-    title: 'Framework integration',
+    title: 'Your app',
   },
   {
     level: 2,
-    title: 'Next.js',
-    url: '/next',
+    title: 'Load and save data',
+    url: '/database',
   },
   {
     level: 2,
-    title: 'SvelteKit',
-    url: '/svelte-kit',
-  },
-  {
-    level: 2,
-    title: 'Vike',
-    url: '/vike',
-  },
-  {
-    level: 2,
-    title: 'Nuxt',
-    url: '/nuxt',
-  },
-  {
-    level: 2,
-    title: 'React Native',
-    url: '/react-native',
-  },
-  {
-    level: 2,
-    title: 'React Router',
-    url: '/react-router',
-  },
-  {
-    level: 2,
-    title: 'NestJS',
-    url: '/nestjs',
-  },
-  {
-    level: 4,
-    title: 'Bundler integration',
-  },
-  {
-    level: 2,
-    title: 'Custom bundler',
-    titleInNav: 'Custom bundler',
-    url: '/install',
-  },
-  {
-    level: 1,
-    title: 'Guides',
-    titleIcon: iconScroll,
-    color: '#ffd511',
-  },
-  {
-    level: 4,
-    title: 'Basics',
+    title: 'Signed-in user',
+    url: '/authentication',
   },
   {
     level: 2,
     title: 'Permissions',
     url: '/permissions',
-    sectionTitles: ['`getContext()` wrapping'],
+  },
+  {
+    level: 2,
+    title: 'Validation',
+    url: '/validation',
   },
   {
     level: 2,
@@ -130,14 +84,23 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Form validation',
-    url: '/form-validation',
-    sectionTitles: ['`throw Abort(someValue)`'],
+    title: 'Server rendering',
+    url: '/ssr',
   },
   {
     level: 2,
-    title: 'Event-based telefunctions',
-    url: '/event-based',
+    title: 'TanStack Query',
+    url: '/tanstack-query',
+  },
+  {
+    level: 2,
+    title: 'TanStack DB',
+    url: '/tanstack-db',
+  },
+  {
+    level: 2,
+    title: 'Best practices',
+    url: '/best-practices',
   },
   {
     level: 2,
@@ -146,27 +109,55 @@ const headings = [
   },
   {
     level: 4,
-    title: 'Streaming & real-time',
+    title: 'Realtime',
   },
   {
     level: 2,
-    title: 'Stream',
+    titleInNav: 'Which one to use',
+    title: 'Realtime',
+    url: '/realtime',
+  },
+  {
+    level: 2,
+    title: 'Live queries',
+    url: '/live',
+    sectionTitles: ['What can be live', 'Each user’s own rows', 'Combine queries', 'How it works'],
+  },
+  {
+    level: 2,
+    title: 'Rooms',
+    url: '/room',
+    sectionTitles: ["Show who's here", 'Control who can do what', 'Keep the chat history', 'Send a private message'],
+  },
+  {
+    level: 2,
+    title: 'Shared documents',
+    url: '/yjs',
+  },
+  {
+    level: 2,
+    title: 'Streaming',
     url: '/stream',
   },
   {
     level: 2,
-    title: '`@telefunc/live`',
-    url: '/live',
+    title: 'Broadcasts',
+    url: '/broadcast',
   },
   {
     level: 2,
-    title: '`@telefunc/rxjs`',
-    url: '/rxjs',
+    title: 'Channels',
+    url: '/channel',
   },
   {
     level: 2,
-    title: '`@telefunc/yjs`',
-    url: '/yjs',
+    title: 'Games and bots',
+    url: '/room-host',
+  },
+  {
+    level: 2,
+    title: 'Delivery guarantees',
+    url: '/delivery',
   },
   {
     level: 4,
@@ -183,10 +174,104 @@ const headings = [
     url: '/file-download',
   },
   {
+    level: 4,
+    title: 'Put it online',
+  },
+  {
+    level: 2,
+    title: 'Several servers',
+    url: '/stream/scale',
+  },
+  {
+    level: 2,
+    title: 'Postgres',
+    url: '/postgres',
+  },
+  {
+    level: 2,
+    title: 'Redis',
+    url: '/redis',
+  },
+  {
+    level: 2,
+    title: 'Cloudflare Workers',
+    url: '/stream/cloudflare',
+  },
+  {
+    level: 4,
+    title: 'Works with',
+  },
+  {
+    level: 2,
+    title: 'Without the plugin',
+    url: '/start/object',
+    sectionTitles: ['On a server of your own', 'Add-on packages'],
+  },
+  {
+    level: 2,
+    title: 'NestJS',
+    url: '/nestjs',
+  },
+  {
+    level: 2,
+    title: 'React Native',
+    url: '/react-native',
+  },
+  {
+    level: 2,
+    title: 'RxJS',
+    url: '/rxjs',
+  },
+  {
+    level: 4,
+    title: 'Switch to Telefunc',
+  },
+  {
+    level: 2,
+    title: 'Coming from tRPC',
+    url: '/trpc',
+  },
+  {
+    level: 2,
+    title: 'Migrate from 0.4',
+    url: '/migration',
+  },
+  {
+    level: 2,
+    title: 'RPC, REST or GraphQL?',
+    url: '/schemaless',
+  },
+  // #endregion
+
+  // #region API
+  {
     level: 1,
     title: 'API',
-    titleIcon: iconGear,
+    titleIcon: iconApi,
     color: '#80c1db',
+  },
+  {
+    level: 4,
+    title: 'Server middleware',
+  },
+  {
+    level: 2,
+    title: '`new Telefunc()`',
+    url: '/Telefunc',
+  },
+  {
+    level: 2,
+    title: '`serve()`',
+    url: '/serve',
+  },
+  {
+    level: 4,
+    title: 'Client',
+  },
+  {
+    level: 2,
+    title: '`createClient()`',
+    url: '/createClient',
   },
   {
     level: 4,
@@ -220,7 +305,12 @@ const headings = [
     level: 2,
     title: '`shield()`',
     url: '/shield',
-    sectionTitles: ['TypeScript - Automatic'],
+    sectionTitles: ['Built-in types', 'All types'],
+  },
+  {
+    level: 2,
+    title: 'Errors',
+    url: '/errors',
   },
   {
     level: 4,
@@ -244,22 +334,55 @@ const headings = [
   },
   {
     level: 4,
+    title: 'Realtime',
+  },
+  {
+    level: 2,
+    title: '`.live()`',
+    url: '/live-methods',
+  },
+  {
+    level: 2,
+    title: '`Room`',
+    url: '/room-methods',
+  },
+  {
+    level: 2,
+    title: '`Doc`',
+    url: '/yjs-methods',
+  },
+  {
+    level: 2,
+    title: '`Channel`',
+    url: '/channel-methods',
+  },
+  {
+    level: 2,
+    title: '`Broadcast`',
+    url: '/broadcast-methods',
+  },
+  {
+    level: 2,
+    title: '`close()`',
+    url: '/close',
+  },
+  {
+    level: 4,
+    title: 'Files',
+  },
+  {
+    level: 2,
+    title: '`download()`',
+    url: '/download',
+  },
+  {
+    level: 4,
     title: 'Config',
   },
   {
     level: 2,
-    title: '`telefuncUrl`',
-    url: '/telefuncUrl',
-  },
-  {
-    level: 2,
-    title: '`disableNamingConvention`',
-    url: '/disableNamingConvention',
-  },
-  {
-    level: 2,
-    title: '`headers`',
-    url: '/headers',
+    title: 'Config',
+    url: '/config',
   },
   {
     level: 2,
@@ -278,122 +401,47 @@ const headings = [
     title: '`broadcast` (config)',
     url: '/broadcast-config',
   },
+  // #endregion
+
+  // #region Demos
   {
-    level: 2,
-    title: '`fetch`',
-    url: '/fetch',
+    level: 1,
+    title: 'Demos',
+    titleIcon: iconDemos,
+    color: '#bd55dd',
   },
   {
     level: 2,
-    title: '`telefuncFiles`',
-    url: '/telefuncFiles',
+    title: 'Whiteboard',
+    url: '/demos/whiteboard',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   {
     level: 2,
-    title: '`root`',
-    url: '/root',
+    title: 'Kanban board',
+    url: '/demos/kanban',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   {
     level: 2,
-    titleInNav: '`shield`',
-    title: '`shield` (config)',
-    url: '/shield-config',
+    title: 'Drawing game',
+    url: '/demos/drawing-game',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   {
     level: 2,
-    title: '`log`',
-    url: '/log',
+    title: 'Pair programming',
+    url: '/demos/pair-programming',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
-  {
-    level: 2,
-    title: '`maxPayloadSize`',
-    url: '/maxPayloadSize',
-  },
-  {
-    level: 4,
-    title: 'Server Middleware',
-  },
-  {
-    level: 2,
-    title: '`new Telefunc()`',
-    url: '/Telefunc',
-  },
-  {
-    level: 2,
-    title: '`serve()`',
-    url: '/serve',
-  },
-  {
-    level: 4,
-    title: 'Client',
-  },
-  {
-    level: 2,
-    title: '`createClient()`',
-    url: '/createClient',
-  },
-  {
-    level: 4,
-    title: 'Stream',
-  },
-  {
-    level: 2,
-    title: '`Channel`',
-    url: '/channel',
-    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`'],
-  },
-  {
-    level: 2,
-    title: '`Room`',
-    url: '/room',
-    sectionTitles: [
-      'Create and join a room',
-      "Show who's in the room",
-      'Send a message to everyone',
-      'Show cursors and selections',
-      'Send a private message',
-      'Control who can join and post',
-      'Stream audio or video',
-      'Run on multiple servers',
-      'Methods',
-    ],
-  },
-  {
-    level: 2,
-    title: '`Room` config',
-    url: '/room-config',
-  },
-  {
-    level: 2,
-    title: '`close()`',
-    url: '/close',
-  },
-  {
-    level: 4,
-    title: 'Plugins',
-  },
-  {
-    level: 2,
-    title: 'Vite Plugin',
-    url: '/vite-plugin',
-  },
-  {
-    level: 2,
-    title: 'Webpack Plugin',
-    url: '/webpack-plugin',
-  },
-  {
-    level: 2,
-    title: 'Babel Plugin',
-    url: '/babel-plugin',
-  },
+  // #endregion
 ] as const satisfies HeadingDefinition[]
 
 function migrations() {
   return (
     [
       {
-        title: '`provideTelefuncContext()` Migration',
+        title: '`provideTelefuncContext()` migration',
         url: '/migration/provideTelefuncContext',
       },
     ] as const
@@ -404,56 +452,13 @@ function misc() {
   return (
     [
       {
-        title: '`throw Abort()` vs `throw new Error()`',
-        url: '/abort-vs-error',
-      },
-      {
-        title: 'Telefunc Transformer',
-        url: '/transformer',
-      },
-      {
-        title: 'Initial Page Data',
-        url: '/initial-page-data',
-      },
-      {
-        title: 'Initial Data',
-        url: '/initial-data',
-      },
-      {
-        title: 'Multiple Clients',
-        url: '/multiple-clients',
-      },
-      {
-        title: '❌ Non-function exports',
+        title: 'Non-function exports',
         url: '/warning/non-function-export',
       },
       {
-        title: '❌ Multiple versions',
+        title: 'Multiple versions',
         url: '/warning/version-mismatch',
       },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
-}
-
-function guidesMore() {
-  return (
-    [
-      {
-        title: 'Stream at Scale',
-        url: '/stream/scale',
-      },
-      {
-        title: 'Stream on Cloudflare',
-        url: '/stream/cloudflare',
-      },
-      {
-        title: '`@telefunc/redis`',
-        url: '/redis',
-      },
-      {
-        title: '`@telefunc/postgres`',
-        url: '/postgres',
-      },
-    ] as const
-  ).map((h) => ({ ...h, category: 'Guides (more)' as const })) satisfies HeadingDetachedDefinition[]
 }

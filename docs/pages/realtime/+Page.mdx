@@ -1,0 +1,43 @@
+import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
+
+Return something that stays alive, and your page gets the updates:
+
+| You build | You return |
+|---|---|
+| A list that stays up to date, such as to-dos or orders | <Link href="/live">A query with `.live()`</Link> |
+| A chat, cursors, who's online | <Link href="/room">A `Room`</Link> |
+| A text or a drawing that people edit together | <Link href="/yjs">A `Doc`</Link> |
+| An AI answer, word by word | <Link href="/stream#async-generator">An `async function*`</Link> |
+| A slow part of a page, such as a report | <Link href="/stream#multiple-promise">A promise</Link> |
+| A notice in a user's open tabs, such as "Your export is ready" | <Link href="/broadcast">A `BroadcastChannel`</Link> |
+| A line in both directions, such as a voice call with an AI | <Link href="/channel">A `Channel`</Link> |
+| A game or a bot that runs on your server | <Link href="/room-host">`Room.host()`</Link> |
+
+To show the progress of a job, take a <Link href="/stream#callback">function of the page</Link> as an argument.
+
+Return several at once, side by side, and each updates independently. Here, a room and its history:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+export async function onOpenChat(roomId: string) {
+  // ...
+  return { room, me, history }
+}
+```
+
+## What they have in common{#in-common}
+
+<Checks>
+
+- **One connection** — everything on a page shares it. Telefunc streams over HTTP and <Link href="/transport">switches to WebSocket</Link> when it can.
+- **It comes back** — after a short network drop, a page <Link href="/delivery">reconnects and gets what it missed</Link>.
+- **It closes by itself** — when your page stops using it, or the visitor leaves. See <Link href="/close" />.
+- **It's checked** — what a page sends must fit <Link href="/validation">your TypeScript types</Link>.
+- **It scales** — to <Link href="/stream/scale">several servers</Link> with Postgres or Redis, and around the world on <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
+
+</Checks>
+
+> Telefunc's realtime features are in beta: an update can change their API.

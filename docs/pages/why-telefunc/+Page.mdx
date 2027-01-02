@@ -1,0 +1,144 @@
+import { Link } from '@gemstack/docpress'
+import { Prompt } from '../../components/CopyPrompt/CopyPrompt'
+import { WidePicture, WithPicture } from './WithPicture'
+import { checked } from './pictures/checked'
+import { fiveParts } from './pictures/fiveParts'
+import { lessToWrite } from './pictures/lessToWrite'
+import { oneCall } from './pictures/oneCall'
+import { yourServer } from './pictures/yourServer'
+
+<div className="lead">
+
+Realtime usually means a new backend, with its own database and its own rules. With Telefunc, it's a function in the app you have.
+
+</div>
+
+<Prompt />
+
+## One function instead of five parts
+
+<WidePicture picture={fiveParts} />
+
+A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and LiveKit. That's four connections for your agent to build, and four places that check who may come in.
+
+<Link href="/demos/whiteboard">Our whiteboard</Link> opens with one function: `onOpenBoard()` returns the drawing and everyone on the board. Open it in two tabs and draw.
+
+## What it adds to a WebSocket{#websocket}
+
+Your agent opens a WebSocket in a few lines. Then the work starts:
+
+<div className="compared">
+
+| You want | On a WebSocket, your agent builds | With Telefunc |
+|---|---|---|
+| **A list that stays up to date** | An event for each change, and code on each page that applies it | <Link href="/live">`.live()`</Link> on your query |
+| **A chat with who's online and who's typing** | Rooms, a member list, typing, and a check for each message | <Link href="/room">`Room.getOrCreate(id)`</Link> |
+| **A document people edit together** | Merging, cursors, and when to save | <Link href="/yjs">`Doc.open()`</Link> |
+| **An AI's answer, word by word** | A message for each word, for the end, for an error and for "stop" | <Link href="/stream">`yield`</Link> in your function |
+| **A reply to a message** | IDs that match replies to requests, and timeouts | <Link href="/channel#ack">`{ ack: true }`</Link> when you send |
+| **Every message, also after a short break** | Reconnecting, a buffer, and sending the missing ones again, in order | <Link href="/delivery">Built in</Link> |
+| **Only what someone may do** | Checks of each message's shape and of the sender's rights | <Link href="/validation">Your types</Link>, and <Link href="/room#room-allow">`Room.allow()`</Link> |
+| **More than one server** | A way for the servers to tell each other, and who is on which | <Link href="/stream/scale">Built in</Link>, with Postgres, Redis or Cloudflare |
+| **A network that blocks WebSocket** | A second way, over HTTP | <Link href="/transport">Built in</Link> |
+
+</div>
+
+An agent gets each of these to work in a demo. What's hard is that they still work when a connection drops in the middle. Telefunc's [tests](https://github.com/telefunc/telefunc/actions/workflows/ci.yml) take a page offline and back with every change, on Node.js, Bun, Deno and Cloudflare.
+
+## Your server, your database
+
+<WithPicture picture={yourServer}>
+
+Wrap the Prisma, Drizzle or Kysely client you have. Whatever your code then writes with it, every page with a live query on that row updates. That works on Postgres and SQLite, and with Drizzle or Kysely on Cloudflare D1 too.
+
+There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where you have it.
+
+</WithPicture>
+
+## Less to write, less to read
+
+<WithPicture picture={lessToWrite}>
+
+A button that saves a to-do takes 14 lines with Telefunc, and 33 with a Next.js route and Zod. That's less for your agent to write, and less for you to review.
+
+</WithPicture>
+
+## Safe before anyone thinks of it
+
+<WithPicture picture={checked}>
+
+Anyone can call your functions from the browser console.
+
+By default, Telefunc's plugin rejects `42` for `text: string` before your function runs. In a room or a document, no page can write until you allow it.
+
+Who may change which to-do is for you to say, with <Link href="/permissions">one `if`</Link> in your function.
+
+</WithPicture>
+
+## How it works
+
+<WithPicture picture={oneCall}>
+
+You write an `async` function on your server, and call it from the browser. Telefunc sends the call over HTTP, and the answer comes back with its type.
+
+Your code never leaves your server. The browser only gets a function that sends the call.
+
+</WithPicture>
+
+## Not only whiteboards
+
+<div className="named">
+
+**<Link href="/demos/kanban">Kanban board</Link>** Move a card, and it moves on every screen.
+
+**<Link href="/demos/drawing-game">Drawing game</Link>** One of you draws, and the others guess the word.
+
+**<Link href="/demos/pair-programming">Pair programming</Link>** Everyone types in the same code.
+
+**Team chat** Messages, who's online, and who's typing.
+
+**<Link href="/room-host#bots">AI for a team</Link>** One answer, word by word on every screen.
+
+</div>
+
+## How it compares
+
+<div className="named">
+
+**tRPC** Typed calls, as with Telefunc. With Telefunc, the answer can also stay up to date, and you get rooms and shared documents. See <Link href="/trpc">Coming from tRPC</Link>.
+
+**Convex** Live queries on its own database. Telefunc brings them to your Postgres, SQLite or D1.
+
+**Yjs** Telefunc uses it. You keep your editor, and Telefunc opens the <Link href="/yjs">document</Link>, checks who may edit it, and calls your code to save it.
+
+**Ably** A service between your database and your pages. Telefunc runs in your app, and a live query is the query you have.
+
+**Socket.IO** It carries messages, and you write what each one does. With Telefunc, you call a function.
+
+**Server Actions** For changes in React, such as saving a form. Telefunc's functions load data too, and work with Vue, Svelte, Solid and Angular as well.
+
+**REST or GraphQL** An API that you keep in step with your pages. With Telefunc, the function is the API.
+
+</div>
+
+## What people ask{#questions}
+
+<div className="asked">
+
+**Isn't this just RPC?** Yes, and the answer can keep changing. Return a <Link href="/live">live query</Link>, and the list updates while people edit it.
+
+**Does it fit my stack?** It runs beside your routes in Next.js, Nuxt, SvelteKit, Astro and <Link href="/start">many more</Link>, and with your <Link href="/nestjs">NestJS</Link>, Express or Hono server. <Link href="/react-native">React Native</Link> calls the same functions. Both sides are JavaScript or TypeScript.
+
+**Do I have to take all of it?** Start with one function: a call is one HTTP request. Live queries, rooms and documents are packages that you add when you need them.
+
+**What if I don't like magic?** Leave out the plugin. With <Link href="/createClient">`createClient()`</Link>, you write `api.onNewTodo(text)`, and see each call in your code.
+
+**What about many users?** Add servers, and <Link href="/stream/scale">Postgres or Redis</Link> connects them. On <Link href="/stream/cloudflare">Cloudflare</Link>, that's taken care of. However often people write, a page reloads a live query at most ten times a second.
+
+**What if my server restarts?** Live queries come back by themselves. To open a room or a document again, your page <Link href="/delivery">calls your function again</Link>.
+
+**Will my agent know it?** It reads these guides in [llms.txt](/llms.txt). Copy the prompt at the top of this page, and paste it into your agent.
+
+**Who's behind it?** Telefunc is on npm since 2020, and comes from the creator of [Vike](https://vike.dev). It's open source.
+
+</div>

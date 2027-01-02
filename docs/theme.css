@@ -1,0 +1,361 @@
+/* The landing page's look for the docs: DocPress' tokens, and a few details on top */
+html:root {
+  --brand: #f7e018;
+  /* A line needs a deeper yellow on a light page */
+  --brand-line: #ebca00;
+  /* Text on yellow */
+  --ink: #17160c;
+  --panel: #fdfdfb;
+  --card: #fff;
+  --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);
+  --panel-shadow: 0 0 0 1px rgb(20 20 12 / 9%), 0 2px 4px rgb(20 20 12 / 4%), 0
+    24px 60px -20px rgb(20 20 12 / 22%);
+  --line: rgb(20 20 12 / 8%);
+  --line-strong: rgb(20 20 12 / 16%);
+
+  --dp-color-bg: #f3f2ec;
+  --dp-color-primary: #17160c;
+  --dp-color-info: #7b7666;
+  --dp-color-code-bg: var(--panel);
+  --dp-color-code-ring: rgb(20 20 12 / 9%);
+  --dp-color-code-tray: #f3f3ef;
+  --dp-radius-md: 8px;
+  --dp-radius-lg: 12px;
+  --dp-font-size-h1: clamp(2.25rem, 1.7rem + 1.8vw, 3rem);
+  --dp-font-size-h2: 1.75rem;
+}
+html:root.dark,
+.tour {
+  --panel: #17181b;
+  --card: #26282c;
+  --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
+  --line: rgb(255 255 255 / 7%);
+  --line-strong: rgb(255 255 255 / 15%);
+}
+html:root.dark {
+  --brand-line: var(--brand);
+  --panel-shadow: 0 0 0 1px rgb(255 255 255 / 9%), inset 0 1px 0
+    rgb(255 255 255 / 6%), 0 32px 80px -24px rgb(0 0 0 / 80%);
+
+  --dp-color-bg: #0b0b0c;
+  --dp-color-surface: #17181b;
+  --dp-color-surface-elevated: #1c1d21;
+  --dp-color-border: #222327;
+  --dp-color-border-strong: #45474d;
+  --dp-color-primary: #f2dc2e;
+  --dp-color-info: #a9a493;
+  --dp-color-code-ring: rgb(255 255 255 / 9%);
+  --dp-color-code-tray: #1e2024;
+}
+
+/* The top bar */
+.nav-head .nav-head-logo {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--dp-color-heading);
+}
+.nav-head :is(.nav-head-docs-link, .menu-toggle) {
+  font-weight: 500;
+  color: var(--dp-color-text);
+}
+/* A phone has room for the search's icon only, in the size of a thumb */
+@media (max-width: 450px) {
+  .nav-head-content .search-box {
+    min-width: 0;
+  }
+  .nav-head-content .search-box-text {
+    display: none;
+  }
+  .nav-head-content :is(.search-link, .nav-head-theme-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+@media (max-width: 359px) {
+  .nav-head .nav-head-logo {
+    font-size: 18px;
+  }
+  .nav-head .nav-head-menu-toggle {
+    font-size: 0;
+  }
+}
+.doc-page .category-tab.is-current::after {
+  background: var(--brand-line);
+}
+/* The categories' icons are black */
+:root.dark :is(.category-tab.is-current, .category-tab:hover) img {
+  filter: invert(1);
+}
+:root.dark .category-tab:not(.is-current, :hover) .category-tab-icon {
+  filter: invert(1) opacity(0.65);
+}
+body #menu-modal-wrapper .nav-item-level-1 img {
+  background: var(--brand);
+  box-shadow: none;
+}
+
+/* The page's title, on the landing page's chevrons */
+.doc-page .page-header {
+  position: relative;
+  margin-bottom: 32px;
+}
+.doc-page .page-header::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -40px -20px -48px 20%;
+  background: linear-gradient(100deg, var(--dp-color-heading), var(--brand));
+  opacity: 0.32;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 8.8 15.3 13l-4.6 4.2'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 60% 75% at 72% 42%, black, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.doc-page .page-content {
+  isolation: isolate;
+}
+.doc-page h1:not(.docs-overview-hero h1) {
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+}
+.doc-page h2:not(.docs-overview-heading) {
+  line-height: 1.2;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+.doc-page h3 {
+  letter-spacing: -0.02em;
+}
+/* The link icon fits between the sidebar and the heading */
+.doc-page :is(h2, h3)[id]:is(:hover, .heading-link-copied)::before {
+  left: 9px;
+  width: 14px;
+  height: 14px;
+}
+
+/* Links in ink, underlined in the brand's color */
+.doc-page
+  .page-content
+  a[href]:not(.page-pagination-link, .edit-link, .docs-overview-link) {
+  font-weight: 500;
+  color: var(--dp-color-heading);
+  text-decoration-color: var(--brand-line);
+  text-decoration-thickness: 1.5px;
+}
+.doc-page
+  .page-content
+  a[href]:hover:not(.page-pagination-link, .edit-link, .docs-overview-link) {
+  text-decoration-thickness: 2.5px;
+}
+
+/* Panels */
+.doc-page pre {
+  box-shadow: 0 18px 40px -28px rgb(20 20 12 / 35%);
+}
+.doc-page pre > code:not([data-language]) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.doc-page pre [data-line] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: calc(16px + 2ch);
+  text-indent: -2ch;
+}
+.doc-page pre [data-line]::before {
+  text-indent: 0;
+}
+:root.dark .doc-page pre {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 24px 48px -28px
+    rgb(0 0 0 / 80%);
+}
+.doc-page .page-pagination-link {
+  padding: 16px 20px;
+  color: var(--dp-color-heading);
+  transition: box-shadow var(--dp-duration) ease;
+}
+.doc-page .page-pagination-link:hover {
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}
+
+/* A long name fits into a phone's title, and "Copy page" is on the line above */
+@media (max-width: 480px) {
+  .doc-page .page-header h1 > code {
+    font-size: min(0.92em, 6.1vw);
+    letter-spacing: -0.04em;
+  }
+  .doc-page .page-header:has(.page-breadcrumb) .copy-page-button {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    margin: 0;
+  }
+}
+
+/* No word stands alone in the last line. Chrome ignores it around code with a cloned box. */
+.doc-page .page-content :is(p, li) {
+  text-wrap: pretty;
+}
+html:root .doc-page .page-content :is(p, li) code {
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
+}
+
+/* A name in a table stays whole. A table that needs more room than a phone has scrolls by itself. */
+.doc-page td code {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+@media (min-width: 641px) {
+  .doc-page td:first-child code {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 900px) {
+  .doc-page .page-content table {
+    display: table;
+    width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  .doc-page .page-content table {
+    display: block;
+    overflow-x: auto;
+    background: linear-gradient(to left, var(--dp-color-bg) 40%, transparent)
+      right / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--line-strong), transparent) right / 12px
+      100% no-repeat scroll;
+  }
+  .doc-page table:has(th:nth-child(3)) :is(th, td) {
+    min-width: 128px;
+  }
+  .doc-page table:has(th:nth-child(3)) :is(th, td):last-child {
+    min-width: 190px;
+  }
+}
+
+/* On a phone, a setting or a method has its name in one line, and what it does below */
+@media (max-width: 640px) {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3)))) {
+    overflow: visible;
+    background: none;
+  }
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    thead {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    tbody {
+    display: block;
+  }
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    :is(td, td:last-child) {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    td:last-child {
+    grid-column: 1 / -1;
+  }
+  .doc-page .page-content td:first-child {
+    font-weight: 600;
+  }
+  .doc-page .renamed td:last-child::before {
+    content: '→ ' / '';
+  }
+}
+
+/* The Docs menu: yellow only for the current page */
+body #menu-modal-wrapper .nav-item-level-2.is-active {
+  color: #17160c;
+  background: var(--brand);
+}
+
+/* Where the reader is */
+#nav-left .nav-item-level-2.is-active::before {
+  color: var(--brand-line);
+}
+#toc-rail .toc-thumb {
+  background: var(--brand-line);
+}
+.doc-page ::selection {
+  color: #17160c;
+  background: var(--brand);
+}
+
+/* The tabs above a code block already show these choices */
+.choice-tabs
+  + .choice-group-container
+  .choice-select__list:not(
+    [data-choice-group='pkgManager'],
+    [data-choice-group='codeLang']
+  ) {
+  display: none;
+}
+
+/* The framework: a choice made once, for the whole site */
+.choice-tabs__tab-list[data-choice-group='frameworks'] {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 20px 0 24px;
+  border: 0;
+}
+[data-choice-group='frameworks'] .choice-tabs__tab {
+  bottom: 0;
+  height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dp-radius-md);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+[data-choice-group='frameworks'] .choice-tabs__tab:has(:checked) {
+  box-shadow: inset 0 0 0 2px var(--brand-line);
+}
+[data-choice-group='frameworks'] .choice-tabs__tab-content {
+  gap: 8px;
+}
+[data-choice-group='frameworks'] .choice-tabs__tab-label {
+  font-size: 14px;
+}
+[data-choice-group='frameworks'] .choice-tabs__tab-content img {
+  height: 16px;
+}
+@media (max-width: 640px) {
+  .choice-tabs__tab-list[data-choice-group='frameworks'] {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-choice-group='frameworks'] .choice-tabs__tab:hover {
+    background: var(--card);
+  }
+}
+
+/* The last line of every page, for AI agents */
+.doc-page .page-content .llms-txt {
+  margin-top: 56px;
+  font-size: 14px;
+  color: var(--dp-color-muted);
+}

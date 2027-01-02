@@ -1,0 +1,72 @@
+export { LOAD, POINT, SHARE, TALK, MERGE, MERGED, DRAW, CONNECT, duration, lit, travel, talking, running }
+export type { Part, Stop }
+
+import { moves, pulse, translate } from '../../../../components/Picture/motion'
+import { glide } from '../../../index/time'
+
+/** The board opens */
+const LOAD = 1
+/** Two people point at it */
+const POINT = 2.1
+/** Each of them moves a shape */
+const SHARE = 3.4
+/** Mia talks */
+const TALK = 4.8
+/** The five parts go to one place */
+const MERGE = 6.2
+/** They have arrived, and are one function */
+const MERGED = MERGE + 1
+/** Mia moves the note away, and Ben draws a lake there */
+const DRAW = 8.5
+/** Ben draws the way from the lake to lunch */
+const CONNECT = 11.2
+
+/** How long a wave takes to run through the arrows. The picture lasts ten of them, so its end meets its start. */
+const WAVE = 1.4
+const duration = 10 * WAVE
+
+type Part = 'API' | 'Pointers' | 'Sync' | 'Voice' | 'Access'
+type Step = { start: number; end: number; parts: Part[] }
+
+/** Which parts do what happens on the page. Each of them asks who you are. */
+const steps: Step[] = [
+  { start: LOAD - 0.35, end: LOAD + 0.5, parts: ['API', 'Access'] },
+  { start: POINT - 0.1, end: POINT + 0.9, parts: ['Pointers', 'Access'] },
+  { start: SHARE - 0.1, end: SHARE + 1, parts: ['Sync', 'Access'] },
+  { start: TALK - 0.15, end: MERGE - 0.5, parts: ['Voice', 'Access'] },
+  { start: MERGE - 0.2, end: MERGE + 0.6, parts: ['API', 'Pointers', 'Sync', 'Voice', 'Access'] },
+]
+
+function lit(part: Part, time: number) {
+  let light = 0
+  for (const { start, end, parts } of steps) {
+    if (parts.includes(part)) light += pulse(time, start, end)
+  }
+  return light
+}
+
+type Stop = { at: number; x: number; y: number }
+
+/** From stop to stop */
+function travel(time: number, stops: Stop[]) {
+  let { x, y } = stops[0]
+  for (const [i, stop] of stops.entries()) {
+    if (i === 0) continue
+    const before = stops[i - 1]
+    const way = moves(time, stop.at)
+    x += (stop.x - before.x) * way
+    y += (stop.y - before.y) * way
+  }
+  return translate(x, y)
+}
+
+/** How loud Mia is: her sentences are a little apart, and the last one ends before the picture does */
+function talking(time: number) {
+  const voice = glide((time - TALK) / 0.3) - glide((time - duration + 0.8) / 0.5)
+  return voice * (0.66 - 0.34 * Math.cos((time - TALK) * 2.6))
+}
+
+/** A wave that runs through the three arrows, again and again */
+function running(index: number) {
+  return (time: number) => ({ opacity: 0.5 + 0.5 * Math.cos(2 * Math.PI * (time / WAVE - index * 0.13)) })
+}

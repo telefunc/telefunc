@@ -1,0 +1,53 @@
+:::Choice{#Postgres}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.transaction().execute(async (tx) => {
+  await tx.insertInto('orders').values({ productId, userId }).execute()
+  await tx
+    .updateTable('products')
+    .set({ status: 'sold' })
+    .where('id', '=', productId)
+    .execute()
+})
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.transaction().execute(async (tx) => {
+  await tx.insertInto('orders').values({ productId, userId }).execute()
+  await tx
+    .updateTable('products')
+    .set({ status: 'sold' })
+    .where('id', '=', productId)
+    .execute()
+})
+```
+:::
+
+:::Choice{id="Cloudflare D1"}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+import type { Compilable } from 'kysely'
+
+await env.DB.batch([
+  prepare(db.insertInto('orders').values({ productId, userId })),
+  prepare(
+    db.updateTable('products').set({ status: 'sold' }).where('id', '=', productId),
+  ),
+])
+
+function prepare(query: Compilable) {
+  const { sql, parameters } = query.compile()
+  return env.DB.prepare(sql).bind(...parameters)
+}
+```
+:::

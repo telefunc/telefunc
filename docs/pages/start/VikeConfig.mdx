@@ -1,0 +1,29 @@
+:::Choice{#React}
+```ts
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import vike from 'vike/plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vike(), react(), telefunc()], // [!code ++]
+})
+```
+:::
+
+:::Choice{#Vue}
+```ts
+// vite.config.ts
+
+import vue from '@vitejs/plugin-vue'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import vike from 'vike/plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vike(), vue(), telefunc()], // [!code ++]
+})
+```
+:::

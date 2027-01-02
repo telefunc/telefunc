@@ -1,294 +1,458 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
+import { Link, Tabs } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
+import { WidePicture } from '../why-telefunc/WithPicture'
+import { DatabaseTabs } from './DatabaseTabs'
+import DrizzleSetup from './DrizzleSetup.mdx'
+import DrizzleTransaction from './DrizzleTransaction.mdx'
+import KyselySetup from './KyselySetup.mdx'
+import KyselyTransaction from './KyselyTransaction.mdx'
+import PrismaSetup from './PrismaSetup.mdx'
+import PrismaTransaction from './PrismaTransaction.mdx'
+import { updates } from './updates'
 
-**Environment**: server & client.
+Add `.live()` to a query, and its result stays up to date on every page that shows it:
 
-<TelefuncStreamBeta />
+<DatabaseTabs />
 
-Make your database queries live: end a Prisma 8, Drizzle or Kysely read with `.live()`, and every client showing its rows refetches them automatically when a write changes them.
-
-<PoweredByTelefuncStream pkg="live" />
-
-## Example
-
-A to-do list that stays up to date across all the user's tabs and devices:
-
-```ts
+:::Choice{#Prisma}
+```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
-import { db } from './prisma/db'
+import { Todo } from './prisma/db'
 
-export async function onGetTodos() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  return await db.orm.public.Todo.where({ userId: user.id }).all().live() // [!code highlight]
+export async function onLoad() {
+  return await Todo.all().live() // [!code highlight]
 }
 
-export async function onAddTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  await db.orm.public.Todo.create({ userId: user.id, text })
+export async function onNewTodo(text: string) {
+  await Todo.create({ text }) // Every page with the list gets it
 }
 ```
+:::
 
-```tsx
-// TodoList.tsx
-// Environment: client
-
-import { useQuery } from '@tanstack/react-query'
-import { watch } from '@telefunc/live/tanstack-query'
-import { onGetTodos } from './TodoList.telefunc'
-
-function TodoList({ userId }: { userId: number }) {
-  const { data: todos } = useQuery({
-    queryKey: ['todos', userId],
-    queryFn: watch(onGetTodos), // [!code highlight]
-  })
-  return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
-```
-
-That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
-
-> A live telefunction runs again whenever its data changes, so keep it read-only.
-
-The same read on SQLite, and with Drizzle and Kysely:
-
-```ts
-// Prisma 8 on SQLite
-await db.orm.Todo.where({ userId: user.id }).all().live()
-// Drizzle
-await db.select().from(todos).where(eq(todos.userId, user.id)).live()
-// Kysely
-await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute().live()
-```
-
-One row, a count or raw SQL can be live too:
-
-```ts
-// Prisma 8
-await db.orm.public.Todo.first({ id }).live()
-await db.orm.public.Todo.where({ done: false }).aggregate((todo) => ({ open: todo.count() })).live()
-// Drizzle
-await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
-await db.$count(todos, eq(todos.done, false)).live()
-await db.execute(sql`select * from todos`).live() // on Postgres
-await db.all(sql`select * from todos`).live() // on D1
-// Kysely
-await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
-await sql`select * from todos`.execute(db).live()
-```
-
-## Install
-
-```bash
-npm install @telefunc/live
-```
-
-Wrap your database where your app creates it, with the entry for your ORM and database:
-
-| ORM | Postgres 14+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, D1 |
-|---|---|---|
-| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file with `node:sqlite` |
-| Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
-| Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
-
+:::Choice{#Drizzle}
 ```ts ts-only
-// prisma/db.ts
+// TodoList.telefunc.ts
 // Environment: server
 
-import postgres from '@prisma/orm-postgres/runtime'
-import { contractFromJson } from '@prisma/orm-postgres/static'
-import { livePrisma } from '@telefunc/live/prisma/postgres'
-import pg from 'pg'
-import type { Contract } from './contract.d.js'
-import contractJson from './contract.json' with { type: 'json' }
+import { db } from './db'
+import { todos } from './schema'
 
-const contract = contractFromJson<Contract>(contractJson)
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+export async function onLoad() {
+  return await db.select().from(todos).live() // [!code highlight]
+}
 
-export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
-```
-
-Prisma 8 and Kysely also take the database client they use (a file path for Prisma on SQLite):
-
-```ts
-// Prisma 8 on SQLite
-livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
-// Drizzle
-liveDrizzle(drizzle({ client: pool }))
-liveDrizzle(drizzle({ client: database }))
-// Kysely
-liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
-liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
-```
-
-### Cloudflare Workers
-
-Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
-
-For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/), and turn off its query cache, which returns rows up to 75 seconds old:
-
-```bash
-npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
-```
-
-```ts ts-only
-// cloudflare.config.ts
-
-import { bindings, defineConfig, exports } from 'cf/config'
-// ...
-
-worker: {
-  // ...
-  env: {
-    HYPERDRIVE: bindings.hyperdrive({
-      id: '<your hyperdrive config id>',
-      // Your local database, for `vite dev`
-      dev: { connectionString: 'postgres://user:password@localhost:5432/app' },
-    }),
-  },
+export async function onNewTodo(text: string) {
+  await db.insert(todos).values({ text }) // Every page with the list gets it
 }
 ```
+:::
 
-A Worker can't keep a database connection between requests, so export a function that connects, and call it in each telefunction:
-
+:::Choice{#Kysely}
 ```ts ts-only
-// prisma/db.ts
+// TodoList.telefunc.ts
 // Environment: server
 
-import { env } from 'cloudflare:workers'
-// ...the other imports stay
+import { db } from './db'
 
-export function connect() {
-  const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
-  return livePrisma(postgres({ contract, pg: pool }), pool)
+export async function onLoad() {
+  return await db.selectFrom('todos').selectAll().execute().live() // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  // Every page with the list gets it
+  await db.insertInto('todos').values({ text }).execute()
 }
 ```
-
-For D1, use Drizzle or Kysely, and wrap `env.DB` once:
-
-```ts ts-only
-// cloudflare.config.ts
-
-import { bindings, defineConfig, exports } from 'cf/config'
-// ...
-
-worker: {
-  // ...
-  env: {
-    DB: bindings.d1({ name: 'app' }),
-  },
-}
-```
-
-```ts
-// database.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { drizzle } from 'drizzle-orm/d1'
-import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-
-export const db = liveDrizzle(drizzle(env.DB))
-```
-
-> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`.
-
-## Usage
-
-### TanStack Query
-
-Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. Use TanStack Query's `select` to transform the data.
-
-```tsx
-const { data: titles } = useQuery({
-  queryKey: ['todos', userId],
-  queryFn: watch(onGetTodos),
-  select: (todos) => todos.map((todo) => todo.text),
-})
-```
-
-In an infinite query, the telefunction gets the page's parameter last, and only the pages that changed are fetched again:
-
-```tsx
-const { data, fetchNextPage } = useInfiniteQuery({
-  queryKey: ['posts', topic],
-  queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
-  initialPageParam: null,
-  getNextPageParam: (posts) => posts.at(-1)?.id,
-})
-```
-
-### Without a library
+:::
 
 ```ts
 // TodoList.ts
 // Environment: client
 
-import { onGetTodos } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-const todos = await onGetTodos()
-render(todos.data)
-todos.onChange(() => render(todos.data))
-todos.onClose((err) => {
-  if (err) showError(err)
-})
-// todos.close() to stop listening when done
+const todos = await onLoad()
+render(todos.data) // The first result
+todos.onChange(() => render(todos.data)) // [!code highlight]
+
+addButton.onclick = () => onNewTodo(input.value)
 ```
 
-With React, read it with `useSyncExternalStore(todos.onChange, () => todos.data)`.
+<Checks>
 
-> To refetch yourself, use `todos.onStale(callback)` in place of `onChange()`: the callback runs once when the result may be stale.
+- **Your own database** — Postgres, SQLite or Cloudflare D1, with Prisma 8, Drizzle or Kysely.
+- **Nothing to invalidate** — Telefunc sees what you write, and updates the pages it concerns.
+- **Your rules hold** — each update runs your function again, with its <Link href="/permissions">permission checks</Link>.
 
-### Derived values
+</Checks>
 
-Combine several live reads into one value with `derived()`, and return it from your telefunction:
+## Set it up{#wrap-your-database}
 
-```ts
-// TodoList.telefunc.ts
+```bash
+npm install @telefunc/live
+```
+
+Wrap your database where you create it:
+
+:::Choice{#Prisma}
+<PrismaSetup />
+:::
+
+:::Choice{#Drizzle}
+<DrizzleSetup />
+:::
+
+:::Choice{#Kysely}
+<KyselySetup />
+:::
+
+It works with Postgres 14 or later (`pg`, Postgres.js 4.3 or later, PGlite) and SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, and Cloudflare D1 with Drizzle or Kysely).
+
+## What can be live
+
+Everything you read: a list, one row, a count, rows with their relations, or your own SQL.
+
+:::Choice{#Prisma}
+```ts ts-only
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
-import { derived } from '@telefunc/live'
-import { db } from './prisma/db'
+// A list, sorted and limited
+await Todo.orderBy((todo) => todo.id.desc()).limit(20).all().live()
 
-export async function onGetTodoList() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  const [todoRows, userRows] = await Promise.all([
-    db.orm.public.Todo.where({ userId: user.id }).all().live(),
-    db.orm.public.User.where({ id: user.id }).all().live(),
-  ])
-  return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
+// One row
+await Todo.first({ id }).live()
+
+// A count
+await Todo.where({ userId }).aggregate((todo) => ({ total: todo.count() })).live()
+
+// Each user with their to-dos
+await User.include('todos').all().live()
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// Environment: server
+
+// A list, sorted and limited
+await db.select().from(todos).orderBy(desc(todos.id)).limit(20).live()
+
+// One row
+await db.select().from(todos).where(eq(todos.id, id)).live()
+
+// A count
+await db.$count(todos, eq(todos.userId, userId)).live()
+
+// Each to-do with the name of its user
+await db
+  .select({ text: todos.text, name: users.name })
+  .from(todos)
+  .innerJoin(users, eq(users.id, todos.userId))
+  .live()
+
+// One to-do with its tags
+await db.query.todos
+  .findFirst({ where: eq(todos.id, id), with: { tags: true } })
+  .live()
+
+// Your own SQL
+const length = sql<number>`max(length(${todos.text}))`
+await db.select({ length }).from(todos).live()
+
+// A whole statement, on Postgres. On D1, use db.all()
+await db.execute(sql`select * from todos`).live()
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// Environment: server
+
+const all = db.selectFrom('todos').selectAll()
+
+// A list, sorted and limited
+await all.orderBy('id', 'desc').limit(20).execute().live()
+
+// One row
+await all.where('id', '=', id).executeTakeFirst().live()
+
+// A count
+await db
+  .selectFrom('todos')
+  .select((eb) => eb.fn.countAll().as('total'))
+  .where('userId', '=', userId)
+  .executeTakeFirstOrThrow()
+  .live()
+
+// Each to-do with the name of its user
+await db
+  .selectFrom('todos')
+  .innerJoin('users', 'users.id', 'todos.userId')
+  .select(['todos.text', 'users.name'])
+  .execute()
+  .live()
+
+// Your own SQL
+const longest = sql<{ size: number }>`select max(length(text)) as size from todos`
+await longest.execute(db).live()
+```
+:::
+
+## In a component{#show-it}
+
+In React, pass the query on with the `Live` type, and read it with `useSyncExternalStore()`:
+
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import type { Live } from '@telefunc/live'
+import { useSyncExternalStore } from 'react'
+
+type Todo = { id: number; text: string }
+
+function TodoList({ todos }: { todos: Live<Todo[]> }) {
+  const rows = useSyncExternalStore(todos.onChange, () => todos.data) // [!code highlight]
+  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
 
-The client refetches `onGetTodoList()` when either read changes.
+In any other framework, set your state in `todos.onChange()`. Call <Link href="/close">`close(todos)`</Link> when the component goes away.
 
-## Multiple servers
+### With TanStack Query{#tanstack-query}
 
-On Node, install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch. Here’s the Redis setup.
+<Link href="/tanstack-query">TanStack Query</Link> does all of that for you, in React, Vue, Solid, Svelte and Angular. Pass `watch()` as `queryFn`:
 
 ```ts
-// server/index.ts
-// Environment: server
+// TodoList.tsx
+// Environment: client
 
-import IORedis from 'ioredis'
-import { installRedis } from '@telefunc/redis'
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
 
-installRedis(new IORedis('redis://localhost:6379'))
+const { data: todos } = useQuery({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+})
 ```
 
-On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without a separate backend or sticky sessions.
+## Each user’s own rows{#own-rows}
 
-## Limitations
+Filter by the <Link href="/authentication">signed-in user</Link>, as in any query. A new to-do updates the pages of its user, and no others:
 
-Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await Todo.where({ userId: user.id }).all().live() // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').selectAll().where('userId', '=', user.id)
+  return await mine.execute().live() // [!code highlight]
+}
+```
+:::
+
+## Share a list{#share-a-list}
+
+Check who may see it at the start of the function. The check runs again with each update, so a page gets nothing more once its user has left the project:
+
+:::Choice{#Prisma}
+```ts ts-only
+// Project.telefunc.ts
+// Environment: server
+
+export async function onLoadProject(projectId: number) {
+  const user = getSignedInUser()
+  if (!(await isMember(user, projectId))) throw Abort('left') // [!code highlight]
+  return await Todo.where({ projectId }).all().live()
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// Project.telefunc.ts
+// Environment: server
+
+export async function onLoadProject(projectId: number) {
+  const user = getSignedInUser()
+  if (!(await isMember(user, projectId))) throw Abort('left') // [!code highlight]
+  return await db.select().from(todos).where(eq(todos.projectId, projectId)).live()
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// Project.telefunc.ts
+// Environment: server
+
+export async function onLoadProject(projectId: number) {
+  const user = getSignedInUser()
+  if (!(await isMember(user, projectId))) throw Abort('left') // [!code highlight]
+  const list = db.selectFrom('todos').selectAll().where('projectId', '=', projectId)
+  return await list.execute().live()
+}
+```
+:::
+
+```ts
+// Project.ts
+// Environment: client
+
+const todos = await onLoadProject(projectId)
+render(todos.data)
+todos.onChange(() => render(todos.data))
+todos.onClose((err) => { // [!code highlight]
+  if (err instanceof Abort) showBanner('You have left this project.')
+})
+```
+
+## Combine queries{#derived-values}
+
+Return several live queries as one with `derived()`. The page updates when either of them changes, and gets what you choose:
+
+:::Choice{#Prisma}
+```ts ts-only
+// Sidebar.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { getSignedInUser } from './getSignedInUser'
+import { Todo } from './prisma/db'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const mine = Todo.where({ userId: user.id })
+  const [items, count] = await Promise.all([
+    mine.limit(5).all().live(),
+    mine.aggregate((todo) => ({ total: todo.count() })).live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// Sidebar.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
+import { todos } from './schema'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const isMine = eq(todos.userId, user.id)
+  const [items, count] = await Promise.all([
+    db.select().from(todos).where(isMine).limit(5).live(),
+    db.$count(todos, isMine).live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data })) // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// Sidebar.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').where('userId', '=', user.id)
+  const [items, count] = await Promise.all([
+    mine.selectAll().limit(5).execute().live(),
+    mine
+      .select((eb) => eb.fn.countAll().as('total'))
+      .executeTakeFirstOrThrow()
+      .live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
+}
+```
+:::
+
+## Write from anywhere{#limitations}
+
+Every write through your wrapped database updates the pages: from a telefunction, a webhook or a background job. A transaction updates them once, when it commits:
+
+:::Choice{#Prisma}
+<PrismaTransaction />
+:::
+
+:::Choice{#Drizzle}
+<DrizzleTransaction />
+:::
+
+:::Choice{#Kysely}
+<KyselyTransaction />
+:::
+
+> What you change outside your app, for example with `psql`, shows up the next time a page loads the list. Do you need it at once? Add a 👍 to [this issue](https://github.com/telefunc/telefunc/issues/644).
+
+## How it works
+
+<WidePicture picture={updates} />
+
+1. Your page calls `onLoad()`. Telefunc remembers which rows the query reads.
+2. Somebody writes. Telefunc compares the rows that changed with the queries of all open pages.
+3. It runs `onLoad()` again for the pages it concerns, and `onChange()` shows them the new result.
+
+Many writes in a row become one update, so a page loads at most ten times a second.
+
+## Reconnection{#reconnect}
+
+A live query reconnects by itself and loads what changed meanwhile. To tell the user, read `todos.isConnected` in `todos.onChange()`.
+
+## Render it on the server{#ssr}
+
+Put the first result into the HTML, and keep it live in the browser: see <Link href="/ssr#live-queries">live queries with server rendering</Link>.
+
+## Several servers{#multiple-servers}
+
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On <Link href="/stream/cloudflare#live-queries">Cloudflare Workers</Link>, it works out of the box.
 
 ## See also
 
-- <Link href="/stream/scale" />
-- <Link href="/permissions" />
+- <Link href="/live-methods" />
+- <Link href="/tanstack-query" />
+- <Link href="/tanstack-db" />
+- <Link href="/demos/kanban" />

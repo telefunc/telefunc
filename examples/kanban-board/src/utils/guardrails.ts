@@ -14,7 +14,7 @@ function assertCanWrite(): void {
   const { visitorKey } = getContext<{ visitorKey: string }>()
   const now = Date.now()
   const writes = (recentWrites.get(visitorKey) ?? []).filter((time) => time > now - WINDOW_MS)
-  if (writes.length >= WRITES_PER_WINDOW) throw Abort('Slow down — too many writes. Try again in a few seconds.')
+  if (writes.length >= WRITES_PER_WINDOW) throw Abort('That was a lot at once. Try again in a few seconds.')
   writes.push(now)
   recentWrites.delete(visitorKey)
   recentWrites.set(visitorKey, writes)
@@ -102,7 +102,7 @@ function isClean(...texts: string[]): boolean {
   })
 }
 
-/** `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): checks contiguous `!`-split runs joined by `i`. */
+/** `!` can separate words or stand in for `i`, even in the same word. */
 function hasBlockedPart(word: string): boolean {
   const parts = word.split('!')
   for (let i = 0; i < parts.length; i++) {

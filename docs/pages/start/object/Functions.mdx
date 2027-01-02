@@ -1,0 +1,18 @@
+```ts ts-only
+// telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+const todos = [{ id: 1, text: 'Buy milk' }]
+
+export const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push({ id: todos.length + 1, text })
+    return todos
+  }),
+}
+export type Telefunctions = typeof telefunctions
+```

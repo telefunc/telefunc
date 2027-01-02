@@ -1,56 +1,47 @@
-import { Link, FileAdded } from '@brillout/docpress'
+import { Link, FileAdded } from '@gemstack/docpress'
 
-Your `.telefunc.js` files should only export functions:
+A `.telefunc.ts` file exports functions. Move anything else to another file:
 
-```ts
+```ts ts-only
 // components/NewsletterForm.telefunc.ts
+// Environment: server
 
-// ✅ Exporting a function
 export async function onNewSubscription(email: string) {
-  if (isValidEmail.test(email)) return { invalidEmail: true }
+  if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
-// ❌ Non-function export
+// Move this to validation.ts
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 
 ## Why
 
-The idea of `.telefunc.js` files is to be a simple (and minimal!) bridge between the frontend and backend — nothing more, nothing less.
-
-> See <Link href="/event-based" /> which explains how to efficiently use Telefunc.
-
-Thus, we recommend against defining other kinds of logic inside them, as it conflates the purpose of `.telefunc.js` files, making your code harder to understand and maintain.
-
+Telefunc expects each export in a `.telefunc.ts` file to be callable from the browser. Put shared values in a separate file so you can import them on both sides.
 
 ## Solution
 
-Move non-function exports outside your `.telefunc.js` file:
-
-```ts
+```ts ts-only
 // components/NewsletterForm.telefunc.ts
+// Environment: server
 
-// @docpress-replace isValidEmail2 isValidEmail
-import { isValidEmail2 } from './NewsletterForm/validation'// [!code ++]
+import { isValidEmail } from './NewsletterForm/validation' // [!code ++]
 
 export async function onNewSubscription(email: string) {
-  if (isValidEmail.test(email)) return { invalidEmail: true }
+  if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
-
-export const isValidEmail = /^\S+@\S+\.\S+$/// [!code --]
 ```
 
 <FileAdded>
-```ts
+```ts ts-only
 // components/NewsletterForm/validation.ts
+// Environment: server & client
 
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 </FileAdded>
 
-
 ## See also
 
-<Link href="/event-based" />
+- <Link href="/best-practices" />

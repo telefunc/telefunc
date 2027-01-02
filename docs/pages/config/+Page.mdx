@@ -1,0 +1,156 @@
+import { Link } from '@gemstack/docpress'
+
+Configure the HTTP requests in your browser and the limits and checks on your server.
+
+## In the browser
+
+Set these where your app starts, in code that runs on every page:
+
+```ts
+// main.ts
+// Environment: client
+
+import { config } from 'telefunc/client'
+
+config.telefuncUrl = '/api/_telefunc'
+config.headers = { Authorization: `Bearer ${token}` }
+```
+
+| Setting | What it's for |
+|---|---|
+| <Link href="#telefuncurl">`telefuncUrl`</Link> | Where your server answers |
+| <Link href="#headers">`headers`</Link> | HTTP headers to send with each call |
+| <Link href="#fetch">`fetch`</Link> | Your own function to send the requests |
+| <Link href="/transport">`stream.transport`, `channel.transports`</Link> | How streams and channels travel |
+
+> For one call, change the URL, the headers or the transports with <Link href="/withContext">`withContext()`</Link>. A <Link href="/createClient">`createClient()`</Link> client has its own `url`, `headers` and `fetch`.
+
+### `telefuncUrl`
+
+**Default**: `'/_telefunc'{:ts}`
+
+If your server routes requests by path, point your chosen path (here `/api/_telefunc`) at <Link href="/Telefunc">`telefunc.serve()`</Link>.
+
+#### Different domain
+
+If your frontend and backend are on different domains, include the origin:
+
+```ts
+// main.ts
+// Environment: client
+
+config.telefuncUrl = 'https://api.example.com/_telefunc'
+```
+
+Allow your frontend with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), and for WebSocket, with <Link href="/transport#websocket">`allowedOrigins`</Link>.
+
+### `headers`
+
+For a token, use `headers` as above. Cookies of the same origin need nothing. For another origin, allow credentials in your CORS settings, and send them:
+
+```ts
+// main.ts
+// Environment: client
+
+config.fetch = (url, options) => fetch(url, { ...options, credentials: 'include' })
+```
+
+### `fetch`
+
+Use your own fetch function to change a request or handle a response:
+
+```ts
+// main.ts
+// Environment: client
+
+config.fetch = async (url, options) => {
+  const response = await fetch(url, options)
+  if (response.status === 503) showMaintenancePage()
+  return response
+}
+```
+
+## On your server
+
+Set these in your server entry:
+
+```ts
+// server.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+config.maxPayloadSize = '4m'
+```
+
+| Setting | What it's for |
+|---|---|
+| <Link href="#maxpayloadsize">`maxPayloadSize`</Link> | How much a browser may send at once |
+| <Link href="#shield">`shield`</Link> | Automatic TypeScript checks |
+| <Link href="#log">`log`</Link> | Whether refused arguments are logged |
+| <Link href="#disablenamingconvention">`disableNamingConvention`</Link> | Warnings about names and file locations |
+| <Link href="/channel-config">`channel`</Link> | Memory and timeouts of live connections |
+| <Link href="/broadcast-config">`broadcast`</Link> | Messages between servers and your own broker |
+
+### Monorepo
+
+Vite supplies the project root automatically. If you set `config.root` yourself, use the absolute path to the client app, for example `/home/alice/shop/apps/web`.
+
+### Telefunction files
+
+The Vite plugin finds your `.telefunc.ts` files, loads each on demand in development, turns each browser import into a <Link href="/why-telefunc#how-it-works">small HTTP client</Link> and generates <Link href="#shield">argument checks</Link> on the server. Without a plugin, <Link href="/start/object">pass your functions to `new Telefunc({ telefunctions })`</Link>.
+
+### `maxPayloadSize`
+
+**Default**: `'1m'{:ts}`
+
+The limit applies to the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>.
+
+<Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> can be any size. A larger call gets HTTP `413`.
+
+Use a number of bytes or a size such as `'64k'` or `'4m'`. The minimum is `'1k'`. On Bun, set it before you pass `telefunc.websocket` to `Bun.serve()`.
+
+### `shield`
+
+**Default**: `true`
+
+<Link href="/validation">TypeScript checks</Link> run in development and production. To turn them off in one of them:
+
+```ts
+// server.ts
+// Environment: server
+
+config.shield = { dev: false }
+```
+
+Set `config.shield = false` to disable both. In your server file this turns off checks when functions run. In `vite.config.ts` it skips generating them. Explicit `shield()` schemas still run.
+
+### `log`
+
+**Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
+
+Your server logs calls from the page with <Link href="/validation">invalid arguments</Link> but omits their values in production. The log includes your schemas' messages and the names of the fields.
+
+To turn it off in production:
+
+```ts
+// server.ts
+// Environment: server
+
+config.log = { shieldErrors: { prod: false } }
+```
+
+To turn it off everywhere, set `config.log = { shieldErrors: false }`.
+
+### `disableNamingConvention`
+
+**Default**: `false{:ts}`
+
+To turn off development reminders about <Link href="/best-practices#naming-convention">names and file locations</Link>:
+
+```ts
+// server.ts
+// Environment: server
+
+config.disableNamingConvention = true
+```

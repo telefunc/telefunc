@@ -8,7 +8,7 @@ Yjs support for Telefunc — return a Yjs document from a telefunction and sync 
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
-The Telefunc bundler plugin (Vite or Next.js) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (for example a NestJS server), add the corresponding import: `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
+The Vite and Next.js plugins register `@telefunc/yjs` automatically. Without a plugin, for example with NestJS, add `import '@telefunc/yjs/server'` to your server entry and `import '@telefunc/yjs/client'` to your client entry.
 
 ## Usage
 
@@ -20,11 +20,13 @@ A document lives in a [room](https://telefunc.com/room). Open it there, and say 
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
+// https://telefunc.com/authentication#3-use-it-in-your-functions
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
+  const user = getSignedInUser()
+  if (!(await canOpen(user, docId))) throw Abort()
 
   const room = await Room.getOrCreate(`doc:${docId}`)
   const doc = await Doc.open({
@@ -33,7 +35,7 @@ export async function onOpenDoc(docId: string) {
     load: () => db.docs.getBytes(docId), // Returns null for a new document
     save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
   })
-  Doc.allow(doc, { edit: true })
+  Doc.allow(doc, { edit: await canEdit(user, docId) })
   return { doc }
 }
 ```
@@ -44,6 +46,7 @@ On the page, `doc` is a Yjs `Y.Doc`:
 // Editor.ts
 // Environment: client
 
+import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
@@ -52,10 +55,8 @@ export async function mountEditor(docId: string) {
 
   render(text.toString())
   text.observe(() => render(text.toString()))
-  text.insert(0, 'Hello')
 
-  // Call it when the user leaves the document: the last edits are still sent
-  return () => doc.leave()
+  return () => close(doc) // Send the last edits when the editor closes
 }
 ```
 

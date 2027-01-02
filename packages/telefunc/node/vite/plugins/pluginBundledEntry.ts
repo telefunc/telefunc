@@ -8,7 +8,7 @@ import { assert } from '../../../utils/assert.js'
 import { escapeRegex } from '../../../utils/escapeRegex.js'
 import { isDevCheck } from '../../../utils/isDev.js'
 import { getMagicString } from '../../shared/getMagicString.js'
-import { getExtensions } from '../../shared/extensionImports.js'
+import { getExtensions, type Extensions } from '../../shared/extensionImports.js'
 import { DYNAMIC_IMPORT, IS_NON_RUNNABLE_DEV } from './non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
 import { getServerProductionEntryCode } from './pluginBuildEntry.js'
 
@@ -24,7 +24,7 @@ declare global {
 function pluginBundledEntry(): Plugin[] {
   let root: string
   let isDev: boolean
-  let specifiers: string[] = []
+  let extensions: Extensions
   let hasNitroSsr = false
   let ssrEntry: string | undefined
   let ssrBundle: string | undefined
@@ -36,7 +36,7 @@ function pluginBundledEntry(): Plugin[] {
         handler(config, configEnv) {
           root = resolve(config.root ?? process.cwd())
           isDev = isDevCheck(configEnv)
-          specifiers = getExtensions(root).server
+          extensions = getExtensions(root)
           hasNitroSsr = Boolean(config.environments?.nitro && config.environments.ssr)
           // Nitro expects a single entry for each service.
           if (hasNitroSsr && !isDev) {
@@ -61,7 +61,8 @@ function pluginBundledEntry(): Plugin[] {
           // In the Worker's first optimizer run: a dependency found later reloads the
           // Worker, which runs the entries again. A linked package isn't pre-bundled, as
           // Vite does for those it finds, else it'd load twice.
-          const include = ['telefunc', ...specifiers].filter((specifier) => isInNodeModules(root, specifier))
+          const { names, server } = extensions
+          const include = ['telefunc', ...names, ...server].filter((specifier) => isInNodeModules(root, specifier))
           return { optimizeDeps: { include, entries: ['**/*.telefunc.{js,ts,mjs,mts,jsx,tsx}'] } }
         },
       },
@@ -98,7 +99,7 @@ function pluginBundledEntry(): Plugin[] {
         handler() {
           // Each extension's server entry, so that a Cloudflare Worker runs
           // it before a Durable Object's first call
-          const imports = specifiers.map((specifier) => `import ${JSON.stringify(specifier)};\n`).join('')
+          const imports = extensions.server.map((specifier) => `import ${JSON.stringify(specifier)};\n`).join('')
           // Only Telefunc's part of the server entry, in builds: other
           // parts (e.g. Vike's) load the app's server
           if (isDev) return imports

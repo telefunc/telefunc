@@ -1,0 +1,158 @@
+import { Link } from '@gemstack/docpress'
+
+A broadcast reaches the tabs and devices that a user has open right now. What they should see later too belongs in your database, as a <Link href="/live">live query</Link>.
+
+## Tell a user's open tabs{#broadcast}
+
+Return a `BroadcastChannel` with the user's ID in its key:
+
+```ts ts-only
+// Notices.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onListen() {
+  const user = getSignedInUser()
+  return new BroadcastChannel<string>({ key: `notices:${user.id}` }) // [!code highlight]
+}
+```
+
+```ts
+// Notices.ts
+// Environment: client
+
+import { close } from 'telefunc/client'
+import { onListen } from './Notices.telefunc'
+
+const notices = await onListen()
+const unsubscribe = notices.subscribe((text) => showToast(text))
+muteButton.onclick = () => unsubscribe()
+onUnmount(() => close(notices))
+```
+
+`await unsubscribe.opened` waits until you're listening. Your function also gets the order of the messages, as in `(text, { seq })`.
+
+Then send from anywhere on your server, such as a background job:
+
+```ts
+// Export.ts
+// Environment: server
+
+import { Broadcast } from 'telefunc'
+
+await Broadcast.publish(`notices:${userId}`, 'Your export is ready.') // [!code highlight]
+```
+
+## Keep a user's tabs in step{#sync}
+
+A page can send too. Here, a dark tab makes the others dark:
+
+```ts ts-only
+// Theme.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+type Theme = 'light' | 'dark'
+
+export async function onSyncTheme() {
+  const user = getSignedInUser()
+  return new BroadcastChannel<Theme>({ key: `theme:${user.id}` })
+}
+```
+
+```ts
+// Theme.ts
+// Environment: client
+
+import { onSyncTheme } from './Theme.telefunc'
+
+const sync = await onSyncTheme()
+sync.subscribe((theme) => applyTheme(theme))
+themeButton.onclick = () => sync.publish('dark') // [!code highlight]
+```
+
+Telefunc <Link href="/validation">checks</Link> what you `publish()` on the channel against its type, from the page and from your server.
+
+> Every page that gets the channel can send on its key. Between several people, or for what only your server may send, use a <Link href="/room#send-from-the-server">room</Link>.
+
+### Rules for messages{#schema}
+
+For rules of your own, such as a length, pass a schema. Your types come from it:
+
+```ts ts-only
+// Status.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
+
+const Status = z.string().trim().max(80)
+
+export async function onSyncStatus() {
+  const user = getSignedInUser()
+  return new BroadcastChannel({
+    key: `status:${user.id}`,
+    schema: { message: Status }, // [!code highlight]
+  })
+}
+```
+
+> **Types or a schema?** A type says what a message looks like, such as `string`, and Telefunc checks it for you. A schema also says what's allowed, such as at most 80 characters. <Link href="/validation#messages">See both</Link>.
+
+## Send only the newest{#lossy-broadcast}
+
+With `lossy: true`, a page that falls behind skips to the newest message. Here, a user's other devices follow along in a podcast:
+
+```ts
+// Player.ts
+// Environment: client
+
+const position = await onSyncPosition() // Returns a BroadcastChannel
+player.onTimeUpdate((seconds) => position.publish(seconds, { lossy: true }))
+```
+
+## Reconnection{#reconnect}
+
+The channel <Link href="/delivery#reconnection">reconnects by itself</Link>. Use `onClose()` to open it again after a longer break:
+
+```ts
+// Notices.ts
+// Environment: client
+
+import { NetworkError } from 'telefunc/client'
+
+notices.onClose((err) => {
+  if (err instanceof NetworkError) listenAgain()
+})
+```
+
+## Tell your other servers{#servers}
+
+Your servers can listen too, for example to clear what they keep in memory:
+
+```ts
+// settings.ts
+// Environment: server
+
+import { Broadcast } from 'telefunc'
+
+Broadcast.subscribe('settings-changed', () => cache.clear())
+
+export async function saveSettings(settings: Settings) {
+  await db.settings.update(settings)
+  await Broadcast.publish('settings-changed', null)
+}
+```
+
+Broadcasts work on one server out of the box. For several, set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. On Cloudflare Workers, it works out of the box.
+
+## See also
+
+- <Link href="/broadcast-methods" />
+- <Link href="/delivery" />
+- <Link href="/broadcast-config" />

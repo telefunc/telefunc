@@ -1,0 +1,270 @@
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(40px, 6vh, 88px) 0 clamp(56px, 9vh, 104px);
+  text-align: center;
+}
+.landing .news {
+  position: relative;
+  margin-bottom: clamp(20px, 3.2vh, 32px);
+  padding: 0 16px;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 34px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge);
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+.news span {
+  margin-left: 8px;
+  color: var(--dp-color-heading);
+}
+.news span::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 1px 1.5px 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+@media (hover: hover) {
+  .landing .news:hover {
+    color: var(--on-tint);
+    background: linear-gradient(var(--tint) 0 0) var(--surface);
+  }
+  .news:hover span {
+    color: inherit;
+  }
+}
+.landing .news:active {
+  transform: translateY(2px);
+}
+.hero h1 {
+  font-size: clamp(34px, min(10.4vw, 11vh), 104px);
+  line-height: 1.04;
+  letter-spacing: -0.05em;
+}
+.landing .hero p {
+  max-width: 36em;
+  margin-top: clamp(20px, 3.2vh, 32px);
+  font-size: clamp(17px, 1.8vw, 26px);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+/*
+ * One light behind the picture: strong at its upper edge, then a long soft tail.
+ * As high as the hero, and the same again behind the picture: its middle is the picture's upper edge.
+ */
+.light {
+  position: absolute;
+  z-index: -3;
+  top: 0;
+  left: 50%;
+  width: 100cqw;
+  height: 200%;
+  overflow: clip;
+  translate: -50%;
+  pointer-events: none;
+}
+.light::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    max(58cqw, 420px) 50%,
+    rgb(255 206 0 / 86.0%) 0%,
+    rgb(255 204 4 / 83.9%) 5%,
+    rgb(255 202 8 / 78.1%) 10%,
+    rgb(255 200 12 / 69.8%) 15%,
+    rgb(255 198 16 / 60.2%) 20%,
+    rgb(255 195 21 / 48.8%) 26%,
+    rgb(255 192 29 / 37.0%) 33%,
+    rgb(255 188 38 / 26.2%) 41%,
+    rgb(255 183 49 / 17.5%) 50%,
+    rgb(255 178 60 / 10.8%) 60%,
+    rgb(255 176 66 / 5.2%) 72%,
+    rgb(255 173 73 / 1.2%) 86%,
+    rgb(255 170 80 / 0.0%) 100%
+  );
+}
+:root.dark .light::before {
+  background: radial-gradient(
+    max(58cqw, 420px) 50%,
+    rgb(255 186 52 / 44.0%) 0%,
+    rgb(255 180 48 / 42.7%) 5%,
+    rgb(255 173 43 / 39.2%) 10%,
+    rgb(255 166 38 / 34.2%) 15%,
+    rgb(255 160 34 / 28.8%) 20%,
+    rgb(247 150 31 / 22.6%) 26%,
+    rgb(238 137 27 / 16.6%) 33%,
+    rgb(228 124 23 / 11.4%) 41%,
+    rgb(216 108 18 / 7.4%) 50%,
+    rgb(203 100 17 / 4.5%) 60%,
+    rgb(187 90 16 / 2.1%) 72%,
+    rgb(168 78 15 / 0.5%) 86%,
+    rgb(150 66 14 / 0.0%) 100%
+  );
+}
+/* A fine grain, so that the dark has no visible steps between two shades */
+.light::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='a'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23a)'/%3E%3C/svg%3E");
+  mask: radial-gradient(max(58cqw, 420px) 50%, #000, transparent);
+}
+.landing .action {
+  --face: var(--ink);
+  --label: #fff;
+  --base: #000;
+  --rim: rgb(255 255 255 / 16%);
+  --arrows: var(--brand);
+  position: relative;
+  margin-top: clamp(32px, 5vh, 52px);
+  padding-bottom: 4px;
+  border-radius: 14px;
+  -webkit-tap-highlight-color: transparent;
+}
+:root.dark .landing .action {
+  --face: var(--brand);
+  --label: var(--ink);
+  --base: #a08a00;
+  --rim: rgb(255 255 255 / 60%);
+  --arrows: var(--ink);
+}
+.action::before {
+  content: '';
+  position: absolute;
+  inset: 8px 0 0;
+  border-radius: inherit;
+  background: var(--base);
+}
+.action span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 17px 0 26px;
+  border-radius: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 52px;
+  letter-spacing: -0.01em;
+  color: var(--label);
+  background: var(--face);
+  box-shadow: inset 0 1px 0 var(--rim);
+  transition: transform 260ms var(--dp-ease-out);
+}
+.action svg {
+  width: 18px;
+  height: 14px;
+  fill: none;
+  stroke: var(--arrows);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.action path {
+  transition: transform 320ms var(--dp-ease-out), opacity 200ms;
+}
+.action path:not(:last-child) {
+  opacity: 0;
+}
+/* The arrow becomes the logo */
+@media (hover: hover) {
+  .action:hover span {
+    transform: translateY(-2px);
+  }
+  .action:hover path:nth-child(1) {
+    opacity: 0.35;
+  }
+  .action:hover path:nth-child(2) {
+    opacity: 0.65;
+    transform: translateX(4.5px);
+  }
+  .action:hover path:nth-child(3) {
+    transform: translateX(9px);
+  }
+}
+.action:active span {
+  transform: translateY(3px);
+  transition-duration: 80ms;
+}
+.landing .action:focus-visible {
+  border-radius: 14px;
+  outline: 2.5px solid var(--dp-color-heading);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero :is(.news, h1, p, .action) {
+    animation: arrive 900ms var(--delay, 0ms) var(--dp-ease-out) backwards;
+  }
+  .hero p {
+    --delay: 80ms;
+  }
+  .hero .action {
+    --delay: 160ms;
+  }
+  .light::before {
+    animation: emerge 3200ms 200ms cubic-bezier(0.45, 0, 0.2, 1) backwards;
+  }
+  /* The browser paints the text first, and what can't be seen yet right after it */
+  .light {
+    animation: wait 1ms 100ms backwards;
+  }
+  .hero + .tour {
+    animation: shade 700ms backwards;
+  }
+  .hero + .tour::before {
+    animation: appear 700ms backwards;
+  }
+  .hero + .tour::after {
+    animation: appear 3200ms 200ms cubic-bezier(0.45, 0, 0.2, 1) backwards;
+  }
+  .hero + .tour > * {
+    animation: rise 1100ms 100ms var(--dp-ease-out) backwards;
+  }
+}
+/* The text is there from the first moment, and the light reaches it */
+@keyframes arrive {
+  from {
+    opacity: 0.16;
+    transform: translateY(18px);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes shade {
+  from {
+    box-shadow: none;
+  }
+}
+@keyframes wait {
+  from {
+    visibility: hidden;
+  }
+}
+/* From behind the picture */
+@keyframes emerge {
+  from {
+    opacity: 0;
+    transform: scale(0.45, 0.3);
+  }
+}

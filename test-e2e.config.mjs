@@ -157,12 +157,6 @@ function tolerateError({ logSource, logText }) {
 
       // [05:16:40.038][/examples/next][pnpm run dev][stderr] (node:2650) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
       'localStorage is not available because --localstorage-file was not provided',
-
-      // [11:03:16.814][/docs/.test-dev.test.ts][pnpm run dev][stderr] Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient, present in 'optimizeDeps.include'
-      'Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient',
-
-      // [21:29:57.330][/docs/.test-dev.test.ts][pnpm run dev][stderr] Cannot optimize dependency: @brillout/docpress/Layout, present in 'optimizeDeps.include'
-      'Cannot optimize dependency: @brillout/docpress/Layout',
     ].some((t) => logText.includes(t)) ||
     isRollupEmptyChunkWarning() ||
     isSveltekitTypesGenWarning() ||

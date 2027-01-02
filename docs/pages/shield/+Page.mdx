@@ -1,164 +1,94 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-You use `shield()` to guarantee the type of telefunction arguments. (As explained in <Link href="/RPC" />,
-telefunctions are public and need protection.)
+With TypeScript and the Vite or Next.js plugin, <Link href="/validation">Telefunc checks your types automatically</Link>. In JavaScript or without a plugin, `shield()` takes one schema per argument.
 
-You can use any [Standard Schema](https://standardschema.dev) library ([Zod](https://zod.dev), [Valibot](https://valibot.dev), [ArkType](https://arktype.io), etc.) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
-
-```js
-// CreateTodo.telefunc.js
+```ts ts-only
+// TodoList.telefunc.ts
 // Environment: server
 
 import { shield } from 'telefunc'
 import { z } from 'zod'
+import { updateTodo } from './updateTodo'
 
-export const onNewTodo = shield(z.string().trim(), async (text) => {
-  // `text` is guaranteed to be a trimmed `string`
+const Text = z.string().trim()
+
+export const onTodoTextUpdate = shield(z.int(), Text, async (id, text) => {
+  return updateTodo(id, { text })
 })
 ```
 
-The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
+Schemas can come from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. TypeScript infers the argument types from them. Your function gets the parsed values: `onTodoTextUpdate(1, ' Buy milk ')` saves `'Buy milk'`.
 
-A telefunction, or a function that it returns, takes arguments only with `shield()` or TypeScript types (see <Link href="#typescript-automatic" />). Otherwise, a page can't call it with arguments.
+The same checks apply to arguments of <Link href="/stream#returned-functions">functions you return</Link>.
 
+## Validation errors
+
+A rejected argument throws a <Link href="/errors">`ShieldValidationError`</Link>. For a schema, `err.issues` lists the zero-based `argument` index, field `path` and `message` for each issue. For automatic TypeScript checks, the list is empty.
+
+## Other schema libraries
+
+The same `Text` schema in [Valibot](https://valibot.dev) and [ArkType](https://arktype.io):
+
+```ts ts-only
+// Text.ts
+// Environment: server & client
+
+import * as v from 'valibot'
+import { type } from 'arktype'
+
+// Valibot
+const ValibotText = v.pipe(v.string(), v.trim())
+// ArkType
+const ArkText = type('string.trim')
+```
 
 ## Built-in types
 
 Without a schema library, use `shield.type`:
 
 ```js
-// CreateTodo.telefunc.js
+// TodoList.telefunc.js
 // Environment: server
 
 import { shield } from 'telefunc'
+import { updateTodo } from './updateTodo'
+
 const t = shield.type
-
-export const onNewTodo = shield(t.string, async (text) => {
-  // `text` is guaranteed to be a `string`
+export const onTodoTextUpdate = shield(t.number, t.string, async (id, text) => {
+  return updateTodo(id, { text })
 })
 ```
 
-Mix schemas and built-in types in a plain `{ field: schema }` object, and use `shield.infer` to extract its TypeScript type:
-
-```ts ts-only
-// CreateTodo.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-
-const Todo = { title: z.string().min(1, 'Enter a title.'), image: shield.type.file }
-type Todo = shield.infer<typeof Todo> // { title: string; image: File }
-
-export const onNewTodo = shield(Todo, async (todo) => {
-  // `todo` is guaranteed to be a `Todo`
-})
-```
-
-Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy.
-
-> Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
-
-
-## Validation errors
-
-If a schema passed to `shield()` rejects an argument of a telefunction, the client receives its messages and paths.
-
-```js
-// CreateTodo.js
-// Environment: client
-
-import { ShieldValidationError } from 'telefunc/client'
-import { onNewTodo } from './CreateTodo.telefunc.js'
-
-try {
-  await onNewTodo({ title: '', image })
-} catch (err) {
-  if (!(err instanceof ShieldValidationError)) throw err
-  showErrors(err.issues)
-  // [{ argument: 0, path: ['title'], message: 'Enter a title.' }]
-}
-```
-
-Each issue names the argument (starting at zero) and the path within it. Automatic TypeScript checks leave `issues` empty.
-
-
-## TypeScript - Automatic
-
-If you use TypeScript with Telefunc's Vite or Webpack plugin (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.), then you don't need `shield()`: Telefunc checks arguments against your types, in development and in production.
-
-```ts ts-only
-// hello.telefunc.ts
-
-// For example, Telefunc refuses `hello({ name: 42 })` before `hello` runs: the client
-// receives `ShieldValidationError`, and the server logs which argument was refused.
-export async function hello({ name }: { name: string }) {
-  return `Welcome to Telefunc, ${name}.`
-}
-```
-
-These checks also run when your server calls a telefunction directly, so `await hello({ name: 42 })` throws `ShieldValidationError` there too.
-
-If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
-
-Telefunc also checks what the client sends through typed <Link href="/stream">callbacks, channels and streams</Link>.
-Telefunc drops fields your type doesn't declare and refuses `NaN`, infinite numbers and invalid dates. Values of type `any` go unchecked.
-
-### Limitations
-
-Telefunc checks each argument separately, using the constraint of each type parameter.
-For `key: K, value: User[K]`, use `shield()` with a schema for the pair if the value must match the key.
-
-The build fails if Telefunc can't resolve an argument's type, e.g. `Pick<User, Key>` when `Key` varies by call.
-For fixed keys, use e.g. `Pick<User, 'id'>`. Use `Partial<User>` only if every field is optional.
-
-Without Telefunc's Vite or Webpack plugin (e.g. with <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>), use `shield()`. TypeScript infers the argument types from it.
-
-## Common types
-
-Examples showcasing the most common built-in types:
+### Common types
 
 ```js
 // TodoList.telefunc.js
 // Environment: server
 
-import { shield } from 'telefunc'
-const t = shield.type
-
-export const onTextChange = shield(t.number, t.string, async (id, text) => {
-  // typeof id === 'number'
-  // typeof text === 'string'
-})
-
-export const onCompletedToggle = shield({ id: t.number, isCompleted: t.boolean }, async ({ id, isCompleted }) => {
-  // typeof id === 'number'
-  // typeof isCompleted === 'boolean'
-})
-
-export const onTagListChange = shield(t.array(t.string), async (tagList) => {
-  // tagList.every(tagName => typeof tagName === 'string')
-})
-
-export const onNewMilestone = shield(
-  { name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) },
-  async ({ name, deadline, ownerId }) => {
-    // typeof name === 'string'
-    // deadline === null || deadline instanceof Date
-    // ownerId === undefined || typeof ownerId === 'number'
-  }
-)
-
-export const onStatusChange = shield(t.or(t.const('DONE'), t.const('PROGRESS'), t.const('POSTPONED')), async (status) => {
-  // status === 'DONE' || status === 'PROGRESS' || status === 'POSTPONED'
-})
+const Tags = t.array(t.string)
+const Status = t.or(t.const('open'), t.const('done'))
+const Milestone = {
+  name: t.string,
+  deadline: t.nullable(t.date), // Can be null
+  ownerId: t.optional(t.number), // Can be left out
+}
 ```
 
+You can mix built-in types with schemas in one object, and get its type with `shield.infer`:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+const Todo = { text: z.string(), image: shield.type.file }
+type Todo = shield.infer<typeof Todo> // { text: string; image: File }
+```
+
+> Use `shield.type.file` for streamed uploads. Zod's `z.file()` expects a native `File`.
 
 ## All types
-
-List of the built-in types:
 
 `const t = shield.type` | TypeScript | JavaScript
 -|-|-
@@ -181,9 +111,16 @@ List of the built-in types:
 `t.const(val)` | `val as const` | `value === val`
 `t.optional(T)` | <code>T &#x7c; undefined</code> | <code>isT(value) &#x7c;&#x7c; value === undefined</code>
 `t.nullable(T)` | <code>T &#x7c; null</code> | <code>isT(value) &#x7c;&#x7c; value === null</code>
-`t.any` | `any` | `true`
+`t.readableStream` | `ReadableStream` | A readable stream
+`t.function` | `Function` | A function
+`t.any` | `any` | Any value
+`t.never` | `never` | No value
 
+A plain schema such as `{ field: T }` leaves out undeclared fields. With `t.or()`, you get the fields of every matching alternative. A schema library applies its own rules for extra fields.
+
+To type a callback, use Zod: `z.custom<(text: string) => void>((value) => typeof value === 'function')`.
 
 ## See also
 
+- <Link href="/validation" />
 - <Link href="/permissions" />

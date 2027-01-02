@@ -1,26 +1,25 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../../components'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
+On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc does all of this for you. On your own servers:
 
-To run <Link href="/stream">Telefunc Stream</Link> behind a load balancer:
+- Turn on <Link href="#sticky-sessions">sticky sessions</Link>, so that a page finds its callbacks, rooms, documents and live queries again when it reconnects.
+- Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so that people on different servers share them. If you already use Postgres, start there. For a high volume of messages, use Redis.
 
-- Use <Link href="#sticky-sessions">sticky sessions</Link> for browser channels, rooms, and callbacks.
-- Install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> to share broadcasts and rooms across servers.
+> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, need no setup.
 
 ## Sticky sessions
 
-Route every `/_telefunc` request from a given client to the same server so channels can reconnect. A stream that completes in one HTTP response, such as a returned `AsyncGenerator`, works on any server.
+Route each browser's `/_telefunc` requests to the same server so it can reconnect to its channels.
 
-Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above your proxy's idle timeout to avoid 502 responses.
+> Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above the proxy's upstream idle timeout, to avoid 502 responses.
 
-### Nginx — `ip_hash`
+### Nginx
+
+In the `http` block, use `ip_hash` to route by client IP:
 
 ```nginx
-# Inside the http block, e.g. /etc/nginx/conf.d/my-app.conf
-
 upstream telefunc {
   ip_hash;
   server app1:3000;
@@ -31,43 +30,47 @@ map $http_upgrade $connection_upgrade {
   default upgrade;
   '' close;
 }
+```
 
-server {
-  listen 80;
+In your `server` block:
 
-  location / {
-    proxy_pass http://telefunc;
-  }
-
-  location /_telefunc {
-    proxy_pass http://telefunc;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade; # WebSocket
-    proxy_set_header Connection $connection_upgrade;
-    proxy_set_header X-Forwarded-Host $http_host; # WebSocket origin check
-    proxy_buffering off; # SSE
-    proxy_read_timeout 1h;
-  }
+```nginx
+location /_telefunc {
+  proxy_pass http://telefunc;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade; # WebSocket
+  proxy_set_header Connection $connection_upgrade;
+  proxy_set_header X-Forwarded-Host $http_host; # WebSocket origin check
+  proxy_buffering off; # SSE
+  proxy_read_timeout 1h;
 }
 ```
 
-### HAProxy — cookie
+### Check it
+
+Add a response header with the server's name. In your browser's Network tab, check that every `/_telefunc` request reaches the same server, even after you go offline briefly and reconnect.
+
+### HAProxy
 
 ```
-frontend web
+defaults
   mode http
+  timeout connect 5s
+  timeout client 30s
+  timeout server 30s
+
+frontend web
   bind :80
   default_backend telefunc
 
 backend telefunc
-  mode http
   timeout tunnel 1h
   cookie SERVERID insert indirect nocache
   server app1 app1:3000 check cookie app1
   server app2 app2:3000 check cookie app2
 ```
 
-### Caddy — `lb_policy cookie`
+### Caddy
 
 ```
 # Caddyfile
@@ -79,24 +82,14 @@ example.com {
 }
 ```
 
-### Check it
+### AWS
 
-Add a response header with the server's name. In the browser's network tab, check that `/_telefunc` requests reach the same server, including after going offline briefly and reconnecting.
-
-### AWS ALB — target-group stickiness
-
-In the target group's attributes, enable **Stickiness** with type **Load balancer generated cookie**.
+In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
 
 ## Broadcast
 
-To use your own broker for Broadcast across servers, set <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Rooms need Redis, <Link href="/postgres">Postgres</Link> or the Cloudflare adapter.
-
-## Cloudflare
-
-The <Link href="/stream/cloudflare">Cloudflare adapter</Link> handles session routing and delivers broadcasts and room messages across regions. Increase capacity with <Link href="/stream/cloudflare#scaling">`scale`</Link>.
+For broadcasts alone, you can also use your own broker, with <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>.
 
 ## See also
 
-- <Link href="/stream" />
-- <Link href="/redis" />
-- <Link href="/stream/cloudflare" />
+- <Link href="/broadcast-config" />

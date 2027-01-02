@@ -1,0 +1,25 @@
+:::Choice{#Postgres}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.transaction(async (tx) => {
+  const { Order, Product } = tx.orm.public
+  await Order.create({ productId, userId })
+  await Product.where({ id: productId }).updateAll({ status: 'sold' })
+})
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.transaction(async (tx) => {
+  const { Order, Product } = tx.orm
+  await Order.create({ productId, userId })
+  await Product.where({ id: productId }).updateAll({ status: 'sold' })
+})
+```
+:::

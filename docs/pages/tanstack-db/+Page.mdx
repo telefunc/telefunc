@@ -1,0 +1,113 @@
+import { Link, Tabs } from '@gemstack/docpress'
+
+With [TanStack DB](https://tanstack.com/db), a new to-do is on the page at once, while your server still saves it. Give it a <Link href="/live">live query</Link>, and what others add shows up too:
+
+```bash
+npm install @tanstack/react-db @tanstack/query-db-collection @tanstack/react-query
+```
+
+```ts
+// todos.ts
+// Environment: client
+
+import { queryCollectionOptions } from '@tanstack/query-db-collection'
+import { createCollection } from '@tanstack/react-db'
+import { QueryClient } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export const todos = createCollection(
+  queryCollectionOptions({
+    queryClient: new QueryClient(),
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+    getKey: (todo) => todo.id,
+    onInsert: async ({ transaction, collection }) => {
+      await onNewTodo(transaction.mutations[0].modified) // [!code highlight]
+      // Until the list has it, the to-do stays as added
+      await collection.utils.refetch()
+    },
+  }),
+)
+```
+
+Show the collection, and add to it:
+
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import { useLiveQuery } from '@tanstack/react-db'
+import { todos } from './todos'
+
+function TodoList() {
+  const { data } = useLiveQuery((q) =>
+    q.from({ todo: todos }).orderBy(({ todo }) => todo.text),
+  )
+  return <ul>{data.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+
+function addTodo(text: string) {
+  todos.insert({ id: crypto.randomUUID(), text }) // [!code highlight]
+}
+```
+
+If your server can't save it, TanStack DB takes it off the page again.
+
+## On your server{#server}
+
+`onLoad()` is the live query you have. `onNewTodo()` saves the to-do with the ID that the page gave it:
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await Todo.all().live()
+}
+
+export async function onNewTodo(todo: { id: string; text: string }) {
+  await Todo.create(todo)
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await db.select().from(todos).live()
+}
+
+export async function onNewTodo(todo: { id: string; text: string }) {
+  await db.insert(todos).values(todo)
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await db.selectFrom('todos').selectAll().execute().live()
+}
+
+export async function onNewTodo(todo: { id: string; text: string }) {
+  await db.insertInto('todos').values(todo).execute()
+}
+```
+:::
+
+Changing and deleting work the same way, with `onUpdate` and `onDelete`.
+
+## See also
+
+- <Link href="/live" />
+- <Link href="/tanstack-query" />

@@ -14,6 +14,6 @@ function assertTelefuncUrl(url: string): void {
 function assertTelefuncUrlOrigin({ telefuncUrl, fetch }: { telefuncUrl: string; fetch: unknown }): void {
   assertUsage(
     !telefuncUrl.startsWith('/') || fetch !== undefined || getHttpBaseUrl() !== undefined,
-    `There is no HTTP origin for the relative Telefunc URL ${JSON.stringify(telefuncUrl)}: pass a full URL or a custom \`fetch\` to \`createClient()\`, or bind the client with \`new Telefunc({ telefunctions, client })\`, see https://telefunc.com/createClient`,
+    `There is no HTTP origin for the relative Telefunc URL ${JSON.stringify(telefuncUrl)}: pass a full URL or a custom \`fetch\` to \`createClient()\`, or bind the client with \`new Telefunc({ telefunctions, client })\`, see https://telefunc.com/createClient#options`,
   )
 }

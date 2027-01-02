@@ -1,0 +1,9 @@
+```ts ts-only
+// api.ts
+// Environment: server & client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from './telefunctions'
+
+export const api = createClient<Telefunctions>()
+```

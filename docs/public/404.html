@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/telefunc.svg" />
+    <title>Page not found · Telefunc</title>
+    <script>
+      const theme = localStorage.getItem('docpress:theme')
+      if (theme === 'light' || theme === 'dark') document.documentElement.style.colorScheme = theme
+    </script>
+    <style>
+      @font-face {
+        font-family: 'Instrument Sans';
+        font-weight: 400 700;
+        src: url('/fonts/instrument-sans.woff2') format('woff2');
+      }
+      body {
+        display: grid;
+        place-items: center;
+        min-height: 100svh;
+        margin: 0;
+        text-align: center;
+        font: 500 18px 'Instrument Sans', sans-serif;
+        background: light-dark(#f3f2ec, #0b0b0c);
+        color: light-dark(#17160c, #f3f2ec);
+      }
+      h1 {
+        margin: 32px 0;
+        font-size: clamp(2rem, 6vw, 3rem);
+        letter-spacing: -0.04em;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px;
+        color: inherit;
+        text-decoration: underline light-dark(#ebca00, #f7e018) 2px;
+        text-underline-offset: 4px;
+      }
+      a:hover {
+        text-decoration-thickness: 3px;
+      }
+      .logo {
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="logo" href="/">
+        <img src="/telefunc.svg" alt="" width="36" height="36" />
+        Telefunc
+      </a>
+      <h1>Page not found</h1>
+      <a href="/start">Get started</a>
+      <a href="/">Home</a>
+    </main>
+  </body>
+</html>

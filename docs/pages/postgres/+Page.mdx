@@ -1,76 +1,75 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
+import { Link, Tabs } from '@gemstack/docpress'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
+Use Postgres to share <Link href="/room">rooms</Link>, <Link href="/broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
 
-Use Postgres to share <Link href="/channel#broadcast">broadcasts</Link> and <Link href="/room">rooms</Link> across your Telefunc servers. This also works for <Link href="/yjs">collaborative documents</Link> and <Link href="/live">live queries</Link>.
-
-For voice, video or a high volume of messages, use <Link href="/redis">Redis</Link>.
+For a high volume of messages, use <Link href="/redis">Redis</Link>.
 
 ## Install
 
+<Tabs choice={'postgresDrivers'} />
+
+:::Choice{#pg}
 ```bash
 npm install @telefunc/postgres pg
+npm install --save-dev @types/pg
 ```
+:::
 
-Call `installPostgres()` with your existing pool in each server entry before using Broadcast or Room.
+:::Choice{id="Postgres.js"}
+```bash
+npm install @telefunc/postgres postgres
+```
+:::
 
+## Connect to Postgres{#use-postgres-js}
+
+Connect every server to the same Postgres database (14 or later):
+
+:::Choice{#pg}
 ```ts
-// /server/index.ts
+// server.ts
 // Environment: server
 
 import pg from 'pg'
 import { installPostgres } from '@telefunc/postgres'
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+// You can reuse your existing pool
+const pool = new pg.Pool({ connectionString: 'postgres://db.example.com/shop' })
 installPostgres(pool)
 ```
+:::
 
-With [Postgres.js](https://github.com/porsager/postgres), install `@telefunc/postgres` and `postgres` and pass your SQL client.
-
+:::Choice{id="Postgres.js"}
 ```ts
-// /server/index.ts
+// server.ts
 // Environment: server
 
 import postgres from 'postgres'
 import { installPostgres } from '@telefunc/postgres'
 
-const sql = postgres(process.env.DATABASE_URL)
+// You can reuse your existing client
+const sql = postgres('postgres://db.example.com/shop')
 installPostgres(sql)
 ```
+:::
 
-## Connection
+> Use the direct address of your database. Supabase's port 6543 and Neon's `-pooler` address belong to a transaction pooler.
 
-Point every server at the same Postgres database (14 or later). Use a direct address so your server can receive notifications. Avoid transaction pooling, including Supabase's port 6543 and Neon addresses containing `-pooler`.
+Then turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
 
-Allow up to five extra connections per server (one for notifications and up to four for queries). Telefunc uses your client's connection settings and leaves your pool available to your app.
+On first use, Telefunc creates the `telefunc` schema, apart from your app's migrations.
 
-On first use, Telefunc creates a schema called `telefunc`. Leave this schema out of your app's migrations. If your database role can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
+> If your app can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
 
-For browser connections, configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+Allow up to five more connections for each server.
 
-## If Postgres restarts
+## Reconnection{#errors}
 
-After a normal restart, your servers catch up within the <Link href="/broadcast-config">replay limits</Link>. A crash clears the messages kept for replay. With the default Postgres settings, you can also lose up to about 0.6 seconds of recent messages and room changes. Telefunc leaves the durability of your app's own writes unchanged.
-
-## Errors
-
-While Postgres is unreachable, room calls and reliable broadcasts wait up to
-<Link href="/broadcast-config">`reconnectTimeout`</Link> for it to come back. Messages sent with `lossy: true`
-can be skipped.
-
-If a call waits too long, it rejects with a `BackendError`. Read <Link href="/redis#errors">`err.code` and
-`err.message`</Link> to find out what went wrong. If a write may have gone through, check the current state
-before trying again.
-
-## Limitations
-
-A message holds up to 28 MiB. For more, send a link to the file.
+When Postgres restarts, room calls and broadcasts wait until it's back, and your servers catch up by themselves. You can <Link href="/broadcast-config">set how long they wait</Link>.
 
 ## See also
 
-- <Link href="/broadcast-config" />
-- <Link href="/room" />
 - <Link href="/stream/scale" />
+- <Link href="/delivery" />

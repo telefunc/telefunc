@@ -53,7 +53,7 @@ const placeholderError = (): never => {
 
 /** Return a `File`, `Blob`, or `ReadableStream` from a telefunction. The client receives a
  *  `FileDownload`/`BlobDownload` — Blob/File-shaped with `onProgress`, `cancel`,
- *  `saveToMemory()`, `saveToDisk(path?)`. https://telefunc.com/file-download */
+ *  `saveToMemory()`, `saveToDisk()`, `saveToOpfs(path?)`. https://telefunc.com/download */
 function download(file: File): FileDownload
 function download(blob: Blob): BlobDownload
 function download(

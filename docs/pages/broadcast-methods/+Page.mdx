@@ -1,0 +1,57 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+<Link href="/broadcast">Broadcasts</Link> send messages to subscribers of a key.
+
+## `Broadcast`
+
+On your server, from `telefunc`:
+
+| Method | What it does |
+|---|---|
+| `Broadcast.publish(key, data, { lossy? }?)` | Publish to everyone who follows `key`. Await it for the receipt `{ key, seq, timestamp }`. |
+| `Broadcast.subscribe(key, cb, options?)` | Calls `cb(data, info)` with the receipt as `info`. Returns a function, `unsubscribe`. Await `unsubscribe.opened` before reading data the messages change. |
+| `Broadcast.publishBinary()` / `Broadcast.subscribeBinary()` | The same for bytes. |
+
+`opened` resolves when the subscription takes effect or you remove it. It rejects if the subscription fails first. The `onOpen` option runs each time the subscription takes effect, including after a reconnect.
+
+`seq` counts text and binary messages together.
+
+## `new BroadcastChannel()`
+
+What a telefunction returns to let a page publish and subscribe:
+
+```ts ts-only
+// Theme.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onSyncTheme() {
+  const user = getSignedInUser()
+  return new BroadcastChannel<string>({ key: `theme:${user.id}` })
+}
+```
+
+| Option | What it does |
+|---|---|
+| `key` | Who shares a key gets the same messages. |
+| `schema` | `{ message }`: a <Link href="/broadcast#schema">schema</Link> for what the page and your server `publish()` on it. |
+
+| Method | Description |
+|---|---|
+| `publish(data, { lossy? }?)` | Publish to every subscriber of the key. Returns a receipt. |
+| `subscribe(cb)` | Receive `(data, info)`, your own messages too. |
+| `publishBinary(data, { lossy? }?)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
+| `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. |
+| `messages({ signal? }?)` | `{ type, data, info }` of text and binary messages, in a `for await` loop. |
+
+Breaking out of the `messages()` loop stops that subscription and leaves the broadcast open. The loop can hold up to 2 MiB past its next message.
+
+A broadcast channel has the same connection events, status and close methods as a <Link href="/channel-methods#methods">channel</Link>. Closing it leaves everybody else subscribed.
+
+Subscriptions and event handlers return a function to stop listening and accept `{ signal }` after the callback.
+
+For subscriptions, `unsubscribe.opened` resolves when the subscription takes effect or you remove the listener. It rejects if the subscription fails or the channel closes first.

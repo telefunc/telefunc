@@ -1,168 +1,85 @@
-import { Link, CodeBlockTransformer } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Enables telefunctions to access contextual information.
+Read what your server knows about the current call, most often who's signed in:
 
-```ts
-// TodoList.telefunc.ts
+```ts ts-only
+// getSignedInUser.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { Abort, getContext } from 'telefunc'
 
-export async function onLoad() {
-  const context = getContext()
-  const { user } = context
-  const todoItems = await Todo.findMany({ select: 'text', authorId: user.id })
-  return {
-    todoItems,
-    userName: user.name
-  }
-}
-```
-
-It's most commonly used for implementing permissions, see <Link href="/permissions" />.
-
-
-## Provide
-
-You can pass `context` properties to `serve({ context })` — see <Link href="/Telefunc" />.
-
-> You can also provide `context` in a middleware, during SSR, or when <Link href="/testing">testing</Link> via <Link href="/provideTelefuncContext"><code>provideTelefuncContext()</code></Link>.
-
-
-## Access
-
-On Node.js, Bun, and Cloudflare Workers, you can call `getContext()` anywhere in a telefunction, and in any function it calls, including after `await`:
-
-```ts
-// TodoList.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onLoad() {
-  await something()
-  // ✅ The context is still available after `await`
+export function getSignedInUser() {
   const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
 }
 ```
 
-> On Deno, Telefunc doesn't use `AsyncLocalStorage` because of [denoland/deno#37184](https://github.com/denoland/deno/issues/37184), so call `getContext()` before any `await`.
+## Types{#typescript}
 
-Calling `getContext()` outside of `serve()` or <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> throws:
+<Link href="/authentication#3-use-it-in-your-functions">Declare `Telefunc.Context`</Link> for your app or pass the type for one call with `getContext<{ user: User | null }>()`.
 
-<CodeBlockTransformer lineBreak="break-word">
-```
-[telefunc][Wrong Usage][getContext()] Make sure to call provideTelefuncContext() or pass context to serve() before calling getContext(), see https://telefunc.com/getContext#access
-```
-</CodeBlockTransformer>
+## Where you can call it{#access}
 
+You can call `getContext()` in a telefunction and its helpers, even after `await` on Node.js, Bun and Cloudflare Workers.
 
-## TypeScript
+For a listener or a function you return, read the context in the telefunction and keep what you need in a variable. Outside a telefunction, use <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-You can use the `Telefunc.Context` interface to globally set the type of `const context = getContext()`:
+> On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
+
+## Calls from the browser
+
+| Property | What it is |
+|---|---|
+| <Link href="/onClose#context-onclose">`onClose(cb)`</Link> | Calls `cb` when the call and its streams end |
+| <Link href="/onClose#context-signal">`signal`</Link> | An `AbortSignal` that aborts at the same moment |
+| <Link href="#close">`close()`</Link> | Closes everything this call returned |
+| <Link href="#abort">`abort(value?)`</Link> | Stops the call immediately and sends the reason to the page |
+
+## `close()`
+
+Closes everything the telefunction returned to this page, at any time:
 
 ```ts ts-only
-// TelefuncContext.d.ts
-
-import type { User } from './User.ts'
-
-declare global {
-  namespace Telefunc {
-    interface Context {
-      user: null | User
-    }
-  }
-}
-
-// Add this line if TypeScript complains about `declare global` (it requires the file
-// to have at least one `import` or `export` so that TypeScript treats it as a module).
-// https://typescriptlang.org/docs/handbook/2/modules.html#how-javascript-modules-are-defined
-export {}
-```
-```ts ts-only
-// User.ts
-
-export type User = { id: number }
-```
-```ts ts-only
-// *.telefunc.ts
-
-import { getContext } from 'telefunc'
-
-export async function someTelefunction() {
-  // TypeScript knows that `user.id` is a `number`
-  const { user } = getContext()
-}
-```
-
-You can also directly set `const context = getContext<MyContext>()`:
-
-```ts ts-only
-// *.telefunc.ts
-
-import { getContext } from 'telefunc'
-
-type Context = {
-  userId: number
-}
-
-export async function someTelefunction() {
-  // TypeScript knows that `userId` is a `number`
-  const { userId } = getContext<Context>()
-}
-```
-
-
-## `abort()` and `close()`
-
-You can end everything a telefunction returned to the page, even after the telefunction has returned.
-
-Use `abort(value)` to send the page an <Link href="/Abort">`Abort`</Link> with `err.abortValue` set to `value`.
-
-```ts
-// Chat.telefunc.ts
+// Auction.telefunc.ts
 // Environment: server
 
 import { getContext } from 'telefunc'
+import { Room } from '@telefunc/room'
 
-export async function onOpenChat() {
-  const { user, abort, onClose } = getContext()
-  onClose(watchBans(user.id, () => abort('You were banned')))
-  return openChat(user)
-}
-```
-
-Use `close()` to end streams normally. It returns a promise that resolves once everything has closed.
-The page still receives pending promises and files.
-If you call `close()` inside the telefunction, let it return without awaiting `close()` so Telefunc can send the result.
-
-```ts
-// Scores.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onWatchScores() {
+export async function onOpenAuction(auctionId: string) {
   const { close, onClose } = getContext()
-  const timer = setTimeout(close, 10 * 60_000)
-  onClose(() => clearTimeout(timer))
-  return streamScores()
+  const room = await Room.get(auctionId)
+  if (!room) return null // The auction ended
+  const stopWatching = onAuctionEnd(auctionId, () => close()) // [!code highlight]
+  onClose(stopWatching)
+  return { room }
 }
 ```
 
+It returns a promise that resolves once everything has closed. Await it after the telefunction has returned.
 
-## `onClose()`
+The page still receives pending promises and files. Its `room.onClose()` callback gets `null`. Other pages stay connected.
 
-The context object includes `onClose()`, see <Link href="/onClose#context-onclose" />.
+## `abort()`
 
-## `signal`
+Ends this call with an <Link href="/Abort">`Abort`</Link>, from anywhere on your server:
 
-The context object includes a `signal` (an `AbortSignal`), see <Link href="/onClose#context-signal" />.
+```ts ts-only
+// Auction.telefunc.ts
+// Environment: server
 
+// Inside onOpenAuction()
+const user = getSignedInUser()
+const { abort, onClose } = getContext()
+onClose(onBan(user.id, () => abort('banned'))) // [!code highlight]
+```
+
+The page's `onClose(err)` callbacks get `'banned'` in `err.abortValue`.
 
 ## See also
 
-- <Link href="/permissions" />
+- <Link href="/yjs#control-who-can-edit">Take access to a document away</Link>
 - <Link href="/Telefunc" />

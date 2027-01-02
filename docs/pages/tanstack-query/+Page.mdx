@@ -1,0 +1,80 @@
+import { Link } from '@gemstack/docpress'
+
+A telefunction is a function that returns a promise, so it's all that [TanStack Query](https://tanstack.com/query) needs:
+
+```ts
+// TodoList.tsx
+// Environment: client
+
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+const { data: todos } = useQuery({
+  queryKey: ['todos'],
+  queryFn: () => onLoad(), // [!code highlight]
+})
+const { mutate: addTodo } = useMutation({
+  mutationFn: (text: string) => onNewTodo(text), // [!code highlight]
+})
+```
+
+The examples are for React. With Vue, Solid, Svelte or Angular, take the same options to your adapter.
+
+## Keep it up to date{#live}
+
+When `onLoad()` returns a <Link href="/live">live query</Link>, pass it to `watch()`. The list then updates by itself, on every page that shows it:
+
+```ts
+// TodoList.tsx
+// Environment: client
+
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+const { data: todos } = useQuery({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+})
+```
+
+## Arguments
+
+They go after the function, and into the `queryKey`. When the user picks another project, its to-dos load:
+
+```ts
+// Project.tsx
+// Environment: client
+
+const { data: todos } = useQuery({
+  queryKey: ['todos', projectId],
+  queryFn: watch(onLoadProject, projectId), // [!code highlight]
+})
+```
+
+To change the result on the page, use `select`.
+
+## Load more{#load-more}
+
+Your function gets the page parameter as its last argument. When a row changes, only the page that holds it loads again:
+
+```ts
+// Messages.tsx
+// Environment: client
+
+const { data, fetchNextPage } = useInfiniteQuery({
+  queryKey: ['messages', roomId],
+  queryFn: watch(onLoadMessages, roomId), // onLoadMessages(roomId, before)
+  initialPageParam: null as number | null,
+  getNextPageParam: (page) => page.at(-1)?.id,
+})
+```
+
+## Render it on the server{#ssr}
+
+See <Link href="/ssr#live-queries">live queries with server rendering</Link>.
+
+## See also
+
+- <Link href="/live" />
+- <Link href="/error-handling" />

@@ -8,25 +8,29 @@ Add presence, messages, and media tracks to your Telefunc app. Run rooms across 
 npm install @telefunc/room
 ```
 
-Telefunc's plugin loads Room from your app's `package.json`. For other dependency layouts, add `import '@telefunc/room/client'` to your client entry.
+Telefunc's plugin loads Room from your app's `package.json`. Without it, add `import '@telefunc/room/client'` to your client entry and `import '@telefunc/room/server'` to your server entry.
 
 ## Usage
 
-A telefunction returns the room, and the client joins it:
+Join the signed-in user on the server and let the page publish messages:
 
 ```ts
 // Lobby.telefunc.ts
 // Environment: server
 
 import { Room, type RoomMeta } from '@telefunc/room'
+// https://telefunc.com/authentication#3-use-it-in-your-functions
+import { getSignedInUser } from './getSignedInUser'
 
 type MemberMeta = { name: string }
 type Message = { text: string }
 
-export async function onGetLobby() {
+export async function onJoinLobby() {
+  const user = getSignedInUser()
   const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message>('lobby')
-  Room.allow(room, { join: true, publish: true, meta: true })
-  return room
+  const me = await room.join({ identity: user.id, meta: { name: user.name } })
+  Room.allow(room, { publish: true })
+  return { room, me }
 }
 ```
 
@@ -34,13 +38,12 @@ export async function onGetLobby() {
 // Lobby.ts
 // Environment: client
 
-import { onGetLobby } from './Lobby.telefunc'
+import { onJoinLobby } from './Lobby.telefunc'
 
-const room = await onGetLobby()
+const { room, me } = await onJoinLobby()
 
-room.subscribe((message, { from }) => console.log(from ? `${from.meta.name}: ${message.text}` : message.text))
+room.subscribe((message, { from }) => console.log(from?.meta.name, message.text))
 
-const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 

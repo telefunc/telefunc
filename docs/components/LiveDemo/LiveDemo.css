@@ -1,0 +1,121 @@
+/* Wider than the text: as wide as the window allows */
+.live-demo {
+  --width: min(100cqw - 2 * var(--main-view-padding), 1480px);
+  width: var(--width);
+  margin: 36px calc(50% - var(--width) / 2) 56px;
+}
+.live-demo-window {
+  display: flex;
+  flex-direction: column;
+  height: clamp(560px, 100vh - 190px, 860px);
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+}
+.live-demo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+  border-bottom: 1px solid var(--line);
+}
+.live-demo-tabs {
+  display: flex;
+  gap: 24px;
+  height: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.doc-page .page-content .live-demo-bar .live-demo-tabs a[href] {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--dp-color-muted);
+  transition: color 0.15s ease;
+}
+.doc-page
+  .page-content
+  .live-demo-bar
+  .live-demo-tabs
+  a[href]:is(:hover, [aria-current='page']) {
+  color: var(--dp-color-heading);
+}
+.doc-page
+  .page-content
+  .live-demo-bar
+  .live-demo-tabs
+  a[href][aria-current='page'] {
+  box-shadow: inset 0 -2px var(--brand);
+}
+.live-demo-open {
+  flex-shrink: 0;
+  margin-left: 24px;
+}
+/* The tabs above the page and the ones in the window lead everywhere the "Docs" menu does */
+@container container-viewport (width >= 1016px) {
+  .has-category-tabs:has(.live-demo) .nav-head-menu-toggle {
+    display: none;
+  }
+}
+.live-demo-screen {
+  position: relative;
+  flex: 1;
+}
+.live-demo-app,
+.live-demo iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.live-demo-app {
+  display: grid;
+  place-items: center;
+}
+/* Browsers paint a frame white until its page has loaded */
+.live-demo iframe {
+  border: 0;
+  opacity: 0;
+}
+.live-demo-app[data-loaded='true'] iframe {
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+.live-demo-loading {
+  padding: 8px 16px;
+  border-radius: 99px;
+  font-size: 14px;
+  color: var(--dp-color-muted);
+  background: var(--panel);
+  pointer-events: none;
+}
+.live-demo-app[data-loaded='true'] .live-demo-loading {
+  opacity: 0;
+}
+.live-demo figcaption {
+  text-wrap: balance;
+  margin-top: 16px;
+  font-size: 14px;
+  text-align: center;
+  color: var(--dp-color-muted);
+}
+@container container-viewport (max-width: 600px) {
+  .live-demo {
+    --width: calc(100cqw - 16px);
+  }
+  .live-demo-open span {
+    display: none;
+  }
+  .live-demo-tabs {
+    mask-image: linear-gradient(to left, transparent, #000 32px);
+  }
+  .live-demo-tabs [aria-current='page'] {
+    order: -1;
+  }
+}

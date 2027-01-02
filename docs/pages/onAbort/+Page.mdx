@@ -1,28 +1,27 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-The `onAbort()` hook is called whenever the browser makes a telefunction call that fails because the telefunction ran <Link href="/Abort"><code>throw Abort()</code></Link>.
-
-It does **not** run when other errors are thrown, see <Link href="/abort-vs-error" />.
+Handle all calls your server refuses with <Link href="/Abort">`throw Abort()`</Link> in one place:
 
 ```ts
+// main.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'
 
 onAbort((err) => {
-  if (err.abortValue.notLoggedIn) {
-    // Redirect user to login page
-    window.location.href = '/login'
-  }
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
 })
 ```
 
-> The `onAbort()` hook is usually used for implementing `getContext()` permission wrappers, see <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+`abortValue` is what you passed to `throw Abort('signed-out')` on the server.
 
+If the page cancels a pending call, the `abortValue` is `undefined`. For other errors, see <Link href="/error-handling" />.
+
+> The hook runs in browsers and React Native. The call still rejects, so you can also catch the error where you made the call.
 
 ## See also
 
- - <Link href="/permissions" />
- - <Link href="/Abort" />
+- <Link href="/Abort" />
+- <Link href="/authentication#sign-people-in">Send signed-out users to the login page</Link>

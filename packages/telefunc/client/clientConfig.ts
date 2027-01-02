@@ -29,7 +29,7 @@ type ConfigUser = {
    *
    * @default /_telefunc
    *
-   * https://telefunc.com/telefuncUrl
+   * https://telefunc.com/config#telefuncurl
    */
   telefuncUrl?: string
   /** Additional headers sent along Telefunc HTTP requests */
@@ -120,7 +120,6 @@ function getClientExtensionTypes() {
   }
 }
 
-// slopzero-ignore deleted-invariant: it checked `config.httpHeaders`, which is gone
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 

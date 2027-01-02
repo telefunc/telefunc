@@ -1,29 +1,29 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-To track bugs, use `onBug()`:
+Report server errors to [Sentry](https://sentry.io/) or your own log:
 
 ```ts
+// server.ts
+// Environment: server
+
+import * as Sentry from '@sentry/node'
 import { onBug } from 'telefunc'
 
-onBug((err) => {
-  // ...
-})
+onBug((err) => Sentry.captureException(err))
 ```
 
-This allows you, for example, to install the tracker code of some tracking service ([Sentry](https://sentry.io/), [Bugsnag](https://www.bugsnag.com/), [Rollbar](https://rollbar.com/), ...).
+Telefunc calls `onBug()` when:
 
-`onBug()` is called:
- - When a telefunction throws an error **that is not `Abort()`**. (The telefunction has a bug.)
- - When Telefunc throws an error. (Telefunc has a bug.)
- - When the broadcast backend rejects a server subscription. (See <Link href="/channel#broadcast">`Broadcast`</Link>.)
+- A telefunction called from the browser throws an unexpected error.
+- Telefunc itself throws an unexpected error.
+- The backend refuses a <Link href="/broadcast">broadcast subscription</Link>.
 
-> `throw Abort()` does *not* trigger `onBug()`. Telefunc handles `Abort` as an expected error, and returns the error data (if any) as part of a >= `4xx` response, see <Link href="/abort-vs-error" />.
->
-> A client that disconnects mid-upload or mid-channel does *not* trigger `onBug()` either.
+The details stay on your server. When you call a telefunction directly there, you get its error.
+
+> A client disconnect, <Link href="/Abort">`throw Abort()`</Link> and arguments refused by <Link href="/shield">`shield()`</Link> don't trigger `onBug()`.
 
 ## See also
 
 - <Link href="/error-handling" />
-- <Link href="/abort-vs-error" />

@@ -1,0 +1,53 @@
+import { Link } from '@gemstack/docpress'
+import { Prompt } from '../../components/CopyPrompt/CopyPrompt'
+
+<Prompt>{`Migrate this app from Telefunc 0.4 to 0.5.
+Follow https://telefunc.com/migration`}</Prompt>
+
+```shell
+npm install telefunc@0.5
+```
+
+If you use them, update Node.js to 22.12, Vite to 8, Next.js to 16.5 and React to 19.
+
+## Names{#names}
+
+<div className="renamed">
+
+| 0.4 | 0.5 |
+|---|---|
+| `telefunc()` in your server | `serve()` |
+| `telefuncConfig` | `config` |
+| `config.httpHeaders` | `config.headers` |
+| `onTelefunctionRemoteCallError()` | `onAbort()` |
+| `err.isAbort` | `err instanceof Abort` |
+| `err.isConnectionError` | `err instanceof NetworkError && !err.isChannel` |
+| `declare module 'telefunc'` | `declare global` |
+| `provideTelefuncContext(context)` | <Link href="/migration/provideTelefuncContext">`provideTelefuncContext(context, fn)`</Link> |
+| `maxPendingBytes`, `bufferLimit` | `maxChannelMemory` |
+| `telefunc/async_hooks`, `disableEtag`, `config.telefuncUrl` on your server | Remove them |
+| `telefuncFiles`, `telefunc/babel`, `telefunc/webpack/loader` | Remove them. Without the Vite or Next.js plugin, put your functions in <Link href="/start/object">one object</Link> |
+
+</div>
+
+## `shield()`{#shield}
+
+In `.telefunc.js` files, wrap each function that takes arguments:
+
+```js
+// TodoList.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+import { updateTodo } from './updateTodo.js'
+
+const t = shield.type
+shield(onTodoTextUpdate, [t.number, t.string]) // [!code --]
+export async function onTodoTextUpdate(id, text) { // [!code --]
+export const onTodoTextUpdate = shield(t.number, t.string, async (id, text) => { // [!code ++]
+  return updateTodo(id, { text })
+} // [!code --]
+}) // [!code ++]
+```
+
+With the Vite or Next.js plugin, Telefunc checks the argument types in `.telefunc.ts` files. Give each argument its type, such as `text: string`, move <Link href="/validation#your-own-rules">your own rules</Link> into the function, and remove `shield()`.

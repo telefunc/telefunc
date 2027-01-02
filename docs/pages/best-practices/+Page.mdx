@@ -1,0 +1,90 @@
+import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
+
+Write one telefunction for each event in your UI:
+
+```ts
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onCompleteAll() {
+  const user = getSignedInUser()
+  return await db.todos.completeAll({ userId: user.id })
+}
+```
+
+```ts
+// TodoList.ts
+// Environment: client
+
+import { onCompleteAll } from './TodoList.telefunc'
+
+await onCompleteAll() // One call, even for 100 to-dos
+```
+
+<Checks>
+
+- The browser doesn't need to fetch the list first.
+- Only the <Link href="/authentication">signed-in user</Link>'s to-dos change.
+- Your server chooses which fields to update.
+
+</Checks>
+
+## Naming convention{#naming-convention}
+
+Start the name with `on` and a capital letter. Name the event, for example `onLoad()`, `onTodoTextUpdate()` or `onInfiniteScroll()`.
+
+### Keep the function next to its component{#convention}
+
+```
+components/
+├── TodoList.tsx
+├── TodoList.telefunc.ts
+├── TodoItem.tsx
+└── TodoItem.telefunc.ts
+```
+
+### Opt out
+
+To turn off the development warnings, set <Link href="/config#disablenamingconvention">`config.disableNamingConvention`</Link> to `true`.
+
+## Share code between functions{#share-code-between-functions-not-functions-between-screens}
+
+If two components edit the same to-do, put the update and its <Link href="/permissions">check</Link> in a regular server function:
+
+```ts ts-only
+// updateTodo.ts
+// Environment: server
+
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+type Changes = { text: string } | { isDone: boolean }
+
+export async function updateTodo(id: number, changes: Changes) {
+  const user = getSignedInUser()
+  const todo = await db.todos.get(id)
+  if (todo?.userId !== user.id) throw Abort()
+  return await db.todos.update(id, changes)
+}
+```
+
+```ts ts-only
+// TodoItem.telefunc.ts
+// Environment: server
+
+import { updateTodo } from './updateTodo'
+
+export async function onTodoTextUpdate(id: number, text: string) {
+  const todo = await updateTodo(id, { text })
+  return todo.modifiedAt // Show when the text was last edited
+}
+
+export async function onTodoCompleted(id: number) {
+  await updateTodo(id, { isDone: true })
+}
+```
+
+Each telefunction accepts only what the user can change and returns only what the screen needs.

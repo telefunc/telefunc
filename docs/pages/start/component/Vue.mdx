@@ -1,0 +1,17 @@
+```html
+<!-- TodoList.vue -->
+<!-- Environment: client -->
+
+<script setup lang="ts">
+import { onNewTodo } from './TodoList.telefunc'
+
+async function add() {
+  const todos = await onNewTodo('Buy bread') // [!code highlight]
+  alert(todos.map((todo) => todo.text).join(', '))
+}
+</script>
+
+<template>
+  <button @click="add">Add bread</button>
+</template>
+```

@@ -118,7 +118,7 @@ function toType(arg: unknown, path: string): Type {
   if (arg instanceof BuiltinShield) return arg.type
   assertUsage(
     isPlainObject(arg) && !isStandardSchema(arg),
-    `[shield.type] The ${path} should be a ${pc.code('shield.type.*')} validator or a plain ${pc.code('{ field: validator }')} object of them. See https://telefunc.com/shield`,
+    `[shield.type] The ${path} should be a ${pc.code('shield.type.*')} validator or a plain ${pc.code('{ field: validator }')} object of them. See https://telefunc.com/shield#built-in-types`,
   )
   assertSchema(arg, path)
   const fields = Object.entries(arg).map(([key, field]): [string, Type] => [key, toType(field, `${path}.${key}`)])

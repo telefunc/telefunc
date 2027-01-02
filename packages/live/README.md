@@ -1,6 +1,6 @@
 # `@telefunc/live`
 
-Live database queries for Telefunc — end a Prisma 8, Drizzle or Kysely read with `.live()`, and every client showing its rows refetches them when a write changes them.
+Live database queries for Telefunc. With `watch()` or `onChange()`, a page refetches the rows when a write may have changed them.
 
 ## Install
 
@@ -37,12 +37,12 @@ End a read with `.live()` in a telefunction, and pass the telefunction to `watch
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+// https://telefunc.com/authentication#3-use-it-in-your-functions
+import { getSignedInUser } from './getSignedInUser'
 import { db } from './prisma/db'
 
-export async function onGetTodos() {
-  const { user } = getContext()
-  if (!user) throw Abort()
+export async function onLoad() {
+  const user = getSignedInUser()
   return await db.orm.public.Todo.where({ userId: user.id }).all().live()
 }
 ```
@@ -53,12 +53,12 @@ export async function onGetTodos() {
 
 import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import { onGetTodos } from './TodoList.telefunc'
+import { onLoad } from './TodoList.telefunc'
 
 function TodoList({ userId }: { userId: number }) {
   const { data: todos } = useQuery({
     queryKey: ['todos', userId],
-    queryFn: watch(onGetTodos),
+    queryFn: watch(onLoad),
   })
   return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }

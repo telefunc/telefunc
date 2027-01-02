@@ -39,8 +39,8 @@ class PageDoc extends Y.Doc {
     })
   }
 
-  /** The Yjs awareness of the doc, for your editor: the carets of everyone in the room who has the doc open, and yours
-   *  if you pass `me`, until `me` leaves the room. You get the same one each time you ask. */
+  /** On the page only. Shows the carets of everyone in the room who has the doc open, and yours if you pass
+   *  `me`, until `me` leaves the room. You get the same awareness each time you ask. */
   awareness(me?: Me): Awareness {
     if (me) return awarenessOf(this, me)
     return watchingAwareness(this)

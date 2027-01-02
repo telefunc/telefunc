@@ -1,32 +1,29 @@
 export { TaskCard }
 
-import { PRIORITY_LABELS, initials, linkHost, type Peer, type Task } from './board'
+import { memo } from 'react'
+import { PRIORITY_LABELS, guestColors, initials, linkHost, type Peer, type Task } from './board'
 
-/** A task as the board shows it; `compact` for a remote participant's drag ghost. */
-function TaskCard({
+/** A task as the board shows it. */
+const TaskCard = memo(function TaskCard({
   task,
-  compact,
   editors,
-  onEdit,
-  onDelete,
 }: {
   task: Task
-  compact?: boolean
   editors?: readonly Peer[]
-  onEdit?: () => void
-  onDelete?: () => void
 }) {
-  const host = task.url ? linkHost(task.url) : ''
+  let title = `Open ${task.code}`
+  const host = task.url && linkHost(task.url)
+  if (host && host !== 'Link') title += ` on ${host}`
   return (
     <>
       <div className="card__top">
-        {task.url && !compact ? (
+        {task.url && (
           <a
             className="card__code card__code--link"
             href={task.url}
             target="_blank"
             rel="noopener noreferrer"
-            title={host === 'Link' ? `Open ${task.code}` : `Open ${task.code} on ${host}`}
+            title={title}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
           >
@@ -41,11 +38,10 @@ function TaskCard({
               />
             </svg>
           </a>
-        ) : (
-          <span className="card__code">{task.code}</span>
         )}
+        {task.url === '' && <span className="card__code">{task.code}</span>}
         <div className="card__top-end">
-          {!compact && editors && editors.length > 0 && (
+          {editors && editors.length > 0 && (
             <div className="card__editors" aria-label={`Editing: ${editors.map((e) => e.name).join(', ')}`}>
               {editors.slice(0, 3).map(({ id, name, color, ink }) => (
                 <span
@@ -62,56 +58,23 @@ function TaskCard({
           <span className={`priority priority--${task.priority}`}>{PRIORITY_LABELS[task.priority]}</span>
         </div>
       </div>
-      {onEdit && onDelete && (
-        // Stop pointer-down propagation so hover action buttons do not trigger card drag or edit.
-        <div className="card__actions" onPointerDown={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Edit ${task.code}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onEdit()
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-              <path d="M11 2.5l2.5 2.5L5.5 13H3v-2.5z" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Delete ${task.code}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDelete()
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-          </button>
-        </div>
-      )}
       <div className="card__title">{task.title}</div>
-      {!compact && (
-        <>
-          {task.description && <p className="card__description">{task.description}</p>}
-          <div className="card__footer">
-            <div className="card__tags">
-              {task.tags.map((tag) => (
-                <span key={tag} className="tag">
-                  {tag}
-                </span>
-              ))}
-            </div>
-            <span className="assignee">
-              <span className="assignee__initials">{task.assignee ? task.assignee.slice(0, 2) : '–'}</span>
-              {task.assignee || 'Unassigned'}
+      {task.description && <p className="card__description">{task.description}</p>}
+      <div className="card__footer">
+        <div className="card__tags">
+          {task.tags.map((tag) => (
+            <span key={tag} className="tag" data-tag={tag}>
+              {tag}
             </span>
-          </div>
-        </>
-      )}
+          ))}
+        </div>
+        <span className="assignee">
+          <span className="assignee__initials" style={{ background: guestColors(task.assignee).color }}>
+            {task.assignee[0] ?? '–'}
+          </span>
+          {task.assignee || 'Unassigned'}
+        </span>
+      </div>
     </>
   )
-}
+})

@@ -9,17 +9,15 @@ import { assertUsage } from '../../utils/assert.js'
 
 type RoomConfig = {
   /**
-   * How long, in milliseconds, a room nobody joined stays once nothing
-   * holds it, before it closes. `Infinity` keeps it until `Room.close()`. A
-   * room's own `emptyTimeout` overrides it.
+   * Milliseconds until close when no page has the room open and no visible participant ever joined.
+   * `Infinity` keeps it until `Room.close()`. A room's own `emptyTimeout` overrides it.
    *
    * @default 300000
    */
   emptyTimeout?: number
   /**
-   * How long, in milliseconds, a room a member had joined stays once nothing
-   * holds it, before it closes. `Infinity` keeps it until `Room.close()`. A
-   * room's own `departureTimeout` overrides it.
+   * Milliseconds until close once no page has the room open and the last visible participant has left.
+   * `Infinity` keeps it until `Room.close()`. A room's own `departureTimeout` overrides it.
    *
    * @default 20000
    */

@@ -1,0 +1,90 @@
+.prompt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-top: 28px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.doc-page .prompt p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--dp-color-heading);
+}
+
+/* The text is there already */
+.prompt noscript {
+  display: none;
+}
+
+.copy-prompt {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  width: 224px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--brand);
+  cursor: pointer;
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+button.copy-prompt:focus-visible {
+  outline: 2px solid var(--dp-color-heading);
+  outline-offset: 6px;
+}
+.copy-prompt svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (hover: hover) {
+  .copy-prompt:hover {
+    transform: translateY(-2px);
+  }
+}
+.copy-prompt:active {
+  transform: translateY(2px);
+}
+/* In the button's place where the browser doesn't copy */
+.copy-prompt-text {
+  width: min(100%, 440px);
+  min-height: 6em;
+  padding: 8px 12px;
+  border: 1px solid var(--edge, var(--line-strong));
+  border-radius: 12px;
+  color: inherit;
+  background: var(--surface, var(--card));
+  font: inherit;
+}
+@media (max-width: 640px) {
+  .prompt {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .prompt .copy-prompt {
+    width: 100%;
+  }
+}
+@media (scripting: none) {
+  .copy-prompt {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .copy-prompt {
+    transition: none;
+  }
+}

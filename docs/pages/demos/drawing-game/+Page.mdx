@@ -1,0 +1,92 @@
+import { Link, RepoLink } from '@gemstack/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+One of you draws a word, and the others guess it. While you're alone, you play with the computer.
+
+<LiveDemo demo="drawingGame" />
+
+## How it's made
+
+A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a player nobody sees, and runs the rules:
+
+| What you see | What it is in the room |
+|---|---|
+| Lines that appear while they're drawn | Messages from the artist |
+| The word, for the artist and anyone who guesses it | A private message |
+| Players, scores and the clock | The host's data, `host.meta` |
+| The pen that moves over the drawing | The artist's presence |
+
+### Join a game
+
+```ts ts-only
+// src/Game.telefunc.ts
+// Environment: server
+
+export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
+  const room: GameRoom = await Room.getOrCreate(gameId)
+  const host = await Room.host(room, Game.run) // [!code highlight]
+  const isArtist = (id: string | null) =>
+    host.meta.phase === 'drawing' && host.meta.artist === id
+  Room.allow(room, {
+    publish: (from, message) =>
+      isArtist(from.identity) && Drawing.safeParse(message).success,
+    presence: (from, pen) =>
+      isArtist(from.identity) && PenPosition.safeParse(pen).success,
+    send: (from, to) => to.id === host.id,
+  })
+  const me = await room.join({ identity: await playerId(visitorKey) })
+  return { room, me, host }
+})
+```
+
+Only the artist can draw. The host checks each guess in private and sends the word to whoever got it right.
+
+### Run the rules
+
+```ts ts-only
+// src/server/game.ts
+// Environment: server
+
+class Game {
+  static run(room: GameRoom, host: GameHost) {
+    const game = new Game(room, host)
+    void game.play()
+    return () => game.stop()
+  }
+
+  private constructor(room: GameRoom, host: GameHost) {
+    this.room = room
+    this.host = host
+    this.state = { ...NEW_GAME, ...host.meta }
+    host.listen((message, { from }) => this.answer(from?.identity, message))
+  }
+
+  private async draw(artist: Player, word: string) {
+    const { turn } = this.state
+    await Room.send(this.room.id, { identity: artist.id }, { turn, word })
+    const hint = hide(word, 0)
+    await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint })
+  }
+}
+```
+
+<Link href="/room-host">`Room.host()`</Link> runs this on one server at a time. If that server stops, another one goes on from `host.meta`, so the scores are kept.
+
+Simplified from <RepoLink path="/examples/drawing-game" />.
+
+## Run it yourself
+
+```zsh
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/drawing-game/
+pnpm run dev
+```
+
+Open `http://localhost:3000`, press **Share**, and open the link in a second tab. You don't need a Cloudflare account.
+
+## See also
+
+- <Link href="/room-host#when-a-server-stops" />

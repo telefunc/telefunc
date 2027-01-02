@@ -2,27 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Telefunc Kanban</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <title>Board</title>
     <link rel="icon" type="image/svg+xml" href="/telefunc.svg" />
-    <script>
-      // Before the first paint: `?theme=` of a page that embeds the board, else the visitor's choice, else their system's
-      let theme = new URLSearchParams(location.search).get('theme')
-      try {
-        theme ??= localStorage.getItem('theme')
-      } catch {}
-      if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-      document.documentElement.dataset.theme = theme
-    </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
+    <script src="/theme.js"></script>
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/src/room.css" />
   </head>
   <body>
     <div id="root"></div>
+    <div class="opening" role="status"><img src="/telefunc.svg" width="36" height="36" alt="Opening…" /></div>
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

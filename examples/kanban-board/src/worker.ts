@@ -8,22 +8,24 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
-import { and, eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
+import { and, eq, getTableColumns, isNotNull, isNull, lt, notInArray, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import {
-  ANIMALS,
+  BOARD_FULL,
   BOARD_KEPT_MS,
   HTTP_URL,
   LIMITS,
   MAX_TAGS,
+  MAX_TASKS,
   PRIORITIES,
   STATUSES,
-  animalColors,
+  guestColors,
   type BoardPresence,
   type CaretMeta,
 } from './board'
-import { assertCanWrite, assertClean } from './utils/guardrails'
+import { guests } from './guests'
+import { assertCanWrite, assertClean, isClean } from './utils/guardrails'
 import { boards, starterTasks, tasks } from './schema'
 import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
 
@@ -53,18 +55,33 @@ const task = z.object({
 
 const taskEdit = task.omit({ title: true, description: true }).partial()
 
+const personName = z.string().trim().min(1).max(LIMITS.person).refine(isClean)
+const person = z.strictObject({ name: personName, color: z.string(), ink: z.literal('#fff') })
+
 // Exclude the documents from board list reads; `openTask` loads them on demand.
-const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
+const { yjsState: _yjsState, deletedAt: _deletedAt, ...boardColumns } = getTableColumns(tasks)
 
 const telefunctions = {
   // Everyone gets a board of their own, and shares it with its link.
   openBoard: shield(boardId.optional(), async (id) => {
-    if (id && (await keepBoard(id))) return id
+    if (id) {
+      if (await keepBoard(id)) return id
+      throw Abort(BOARD_GONE)
+    }
     assertCanWrite()
     const newId = crypto.randomUUID()
-    const board = { id: newId, usedAt: Date.now() }
+    const board = { id: newId, name: 'Summer launch', usedAt: Date.now() }
     await db().batch([db().insert(boards).values(board), ...insertStarterTasks(newId)])
     return newId
+  }),
+
+  getName: shield(boardId, (id) => db().select({ name: boards.name }).from(boards).where(eq(boards.id, id)).live()),
+
+  renameBoard: shield({ id: boardId, name: z.string().trim().min(1).max(LIMITS.name) }, async ({ id, name }) => {
+    assertCanWrite()
+    assertClean(name)
+    const updated = await db().update(boards).set({ name, usedAt: Date.now() }).where(eq(boards.id, id)).returning()
+    if (updated.length === 0) throw Abort(BOARD_GONE)
   }),
 
   // Live SQL read: tabs viewing this board refetch automatically when a write changes its rows.
@@ -72,18 +89,19 @@ const telefunctions = {
     db()
       .select(boardColumns)
       .from(tasks)
-      .where(eq(tasks.boardId, boardId))
+      .where(and(eq(tasks.boardId, boardId), isNull(tasks.deletedAt)))
       .orderBy(tasks.position, tasks.createdAt, tasks.id)
       .live(),
   ),
 
   // Realtime room on Durable Objects: powers avatars, cursors, drag previews, and card editing badges.
-  joinBoard: shield(boardId, async (boardId) => {
+  joinBoard: shield({ boardId, name: personName.optional() }, async ({ boardId, name }) => {
     const room = await openRoom(boardId)
-    Room.allow(room, { presence: true })
-    const name = randomAnimal()
-    const me = await room.join({ identity: name, meta: { name, ...animalColors(name) } })
-    return { room, me }
+    Room.allow(room, {
+      presence: true,
+      meta: (from, meta) => person.safeParse(meta).success && from.meta?.color === meta.color,
+    })
+    return { room, me: await joinAsGuest(room, name) }
   }),
 
   // Collaborative rich-text editor: a Yjs document in the board's room, synced across tabs and DOs, and saved to D1.
@@ -118,7 +136,7 @@ const telefunctions = {
     const edited = await db()
       .update(tasks)
       .set(input)
-      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+      .where(and(taskOf(boardId, id), isNull(tasks.deletedAt)))
       .returning({ id: tasks.id })
     if (edited.length === 0) throw Abort('This task was deleted or reset.')
   }),
@@ -127,19 +145,27 @@ const telefunctions = {
     { boardId, id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
     async ({ boardId, id, status, position }) => {
       await assertBoardWritable(boardId)
-      await db()
-        .update(tasks)
-        .set({ status, position })
-        .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+      await db().update(tasks).set({ status, position }).where(taskOf(boardId, id))
     },
   ),
 
   deleteTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
     await assertBoardWritable(boardId)
     await closeTaskDocs(boardId, [id])
-    await db()
-      .delete(tasks)
-      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+    await db().update(tasks).set({ deletedAt: Date.now() }).where(taskOf(boardId, id))
+  }),
+
+  restoreTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
+    await assertBoardWritable(boardId)
+    const database = db()
+    const active = database.$count(tasks, and(eq(tasks.boardId, boardId), isNull(tasks.deletedAt)))
+    const [task] = await database
+      .update(tasks)
+      .set({ deletedAt: sql`CASE WHEN ${active} < ${MAX_TASKS} THEN NULL ELSE deleted_at END` })
+      .where(and(taskOf(boardId, id), isNotNull(tasks.deletedAt)))
+      .returning({ deletedAt: tasks.deletedAt })
+    if (!task) throw Abort('This task was deleted or reset.')
+    if (task.deletedAt !== null) throw Abort(BOARD_FULL)
   }),
 
   resetBoard: shield(boardId, async (boardId) => {
@@ -153,7 +179,7 @@ const telefunctions = {
   }),
 }
 
-const BOARD_GONE = 'This board was deleted, as nobody used it for a day. Reload the page to get a new one.'
+const BOARD_GONE = 'This board has expired. Boards are kept for a day after their last visit.'
 
 const roomId = (boardId: string) => `kanban:${boardId}`
 
@@ -161,8 +187,24 @@ function openRoom(boardId: string) {
   return Room.getOrCreate<{}, CaretMeta, never, BoardPresence>(roomId(boardId))
 }
 
+/** Each guest is one person, also when two people come at the same moment. */
+async function joinAsGuest(room: Awaited<ReturnType<typeof openRoom>>, name?: string) {
+  const taken = new Set(room.getParticipants().map((person) => person.identity))
+  for (const guest of guests) {
+    if (taken.has(guest)) continue
+    const meta = { name: name ?? guest, ...guestColors(guest) }
+    const me = await room.join({ identity: guest, unique: 'reject', meta })
+    if (me) return me
+  }
+  const guest = `Guest ${room.count + 1}`
+  return room.join({ identity: guest, meta: { name: name ?? guest, ...guestColors(guest) } })
+}
+
+const taskOf = (boardId: string, id: string) => and(eq(tasks.id, id), eq(tasks.boardId, boardId))
+
 async function boardOf(taskId: string): Promise<string | undefined> {
-  const [task] = await db().select({ boardId: tasks.boardId }).from(tasks).where(eq(tasks.id, taskId))
+  const isTask = and(eq(tasks.id, taskId), isNull(tasks.deletedAt))
+  const [task] = await db().select({ boardId: tasks.boardId }).from(tasks).where(isTask)
   return task?.boardId
 }
 
@@ -203,10 +245,6 @@ async function deleteOldBoards(): Promise<void> {
     database.delete(boards).where(lt(boards.usedAt, Date.now() - BOARD_KEPT_MS)),
     database.delete(tasks).where(notInArray(tasks.boardId, database.select({ id: boards.id }).from(boards))),
   ])
-}
-
-function randomAnimal(): string {
-  return ANIMALS[Math.floor(Math.random() * ANIMALS.length)]
 }
 
 const telefunc = new Telefunc({

@@ -1,0 +1,37 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To open your first document, follow <Link href="/yjs">the guide</Link>.
+
+## `Doc.*`{#doc-static}
+
+On your server, from `@telefunc/yjs`:
+
+| Method | What it does |
+|---|---|
+| `Doc.open({ room, name, load?, save? })` | Opens a document in `room`. Pass `load()` and `save(bytes)` together. Telefunc groups nearby edits into one `save`. |
+| `Doc.allow(doc, { read?, edit? })` | Read-only by default. `edit` is a boolean or a function: `edit({ after })` runs before the page's changes are applied, and other people's edits go through meanwhile. If `read()` returns `false` before an update, the document closes on the page. Both functions can return a boolean or a promise for one. |
+| `Doc.close({ room, name })` | Takes a room or its ID. Saves and closes the document for everyone. If the save fails, it throws and leaves the document open. |
+
+Opening and closing wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for your store to come back.
+
+## `doc`{#doc}
+
+What `Doc.open()` returns, on your server and on the page:
+
+| Method | What it does |
+|---|---|
+| `doc.leave()` | Closes this copy after sending your edits. On a server, waits for `save` if provided. |
+| `doc.awareness(me?)` | On the page only. Returns this document's Yjs `Awareness`. Without `me`, you only watch. |
+| `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
+| `doc.onDisconnect(cb)` / `doc.onReconnect(cb)` | The page lost its connection or got it back. |
+| `doc.isConnected` | `false` while reconnecting or once closed. |
+| `doc.isClosed` | `true` once the document closed. |
+| `doc.onError(cb)` | `cb(err)` when an edit was undone on the page. |
+| `doc.onClose(cb)` | Receives `null` on a normal close, an `Abort` if the user lost access or the call was aborted, or a `NetworkError` if the connection ended for good. |
+
+## See also
+
+- <Link href="/yjs" />
+- <Link href="/room-methods" />

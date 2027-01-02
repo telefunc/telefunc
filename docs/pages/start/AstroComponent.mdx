@@ -1,0 +1,38 @@
+import { Tabs } from '@gemstack/docpress'
+import JsxComponent from './component/JSX.mdx'
+import VueComponent from './component/Vue.mdx'
+import SvelteComponent from './component/Svelte.mdx'
+
+<Tabs choice={'uiFrameworks'} hide={['Angular']} />
+
+:::Choice{#React}
+```shell
+npm exec -- astro add react --yes
+```
+
+<JsxComponent />
+:::
+
+:::Choice{#Vue}
+```shell
+npm exec -- astro add vue --yes
+```
+
+<VueComponent />
+:::
+
+:::Choice{#Solid}
+```shell
+npm exec -- astro add solid --yes
+```
+
+<JsxComponent />
+:::
+
+:::Choice{#Svelte}
+```shell
+npm exec -- astro add svelte --yes
+```
+
+<SvelteComponent />
+:::

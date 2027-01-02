@@ -1,0 +1,150 @@
+.closing {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(72px, 9vw, 112px) 7%;
+  border-radius: 28px;
+  background: radial-gradient(ellipse at 74% 50%, #21211c, #09090a 68%);
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.landing .closing h2 {
+  margin-bottom: 32px;
+  font-size: clamp(48px, 6.4vw, 80px);
+  letter-spacing: -0.045em;
+  line-height: 1;
+  color: #f5f5f3;
+}
+.closing .next {
+  --dp-color-heading: #f5f5f3;
+  --surface: #26282c;
+  --edge: #545459;
+  margin-top: 0;
+  max-width: 48%;
+  color: #f5f5f3;
+}
+.closing .next textarea {
+  field-sizing: content;
+  min-height: 7em;
+  font-size: 16px;
+  resize: vertical;
+}
+.closing:has(textarea) .closing-signal {
+  display: none;
+}
+.landing .closing .copy-prompt {
+  box-shadow: 0 3px #a08a00;
+}
+.landing .closing .next a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  text-decoration: none;
+}
+.closing .next a svg {
+  width: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+@media (hover: hover) {
+  .landing .closing .next a:hover {
+    color: var(--brand);
+    background: none;
+    box-shadow: none;
+  }
+  .closing .next a:hover svg {
+    transform: translateX(4px);
+  }
+}
+.closing-field {
+  position: absolute;
+  inset: 0 0 0 auto;
+  margin-block: auto;
+  width: 52%;
+  aspect-ratio: 1.6;
+  z-index: -1;
+  mask: url('./arrow.svg') center / 2.5% 5%,
+    radial-gradient(ellipse, black 48%, transparent 76%);
+  mask-composite: intersect;
+  background: #29292a;
+}
+.closing-mark,
+.closing-signal::after {
+  position: absolute;
+  inset: 0;
+  background: #f5f5f3;
+  mask: url('./mark.svg') center / 100% 100% no-repeat;
+}
+.closing-mark {
+  opacity: 0.8;
+}
+.closing-signal::before,
+.closing-signal::after {
+  content: '';
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .closing-signal::before {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 20% 35%, var(--brand) 8%, transparent);
+    animation: send-prompt 760ms cubic-bezier(0.32, 0, 0.32, 1);
+  }
+  .closing-signal::after {
+    background: var(--brand);
+    animation: receive-prompt 900ms ease-in-out 340ms;
+  }
+}
+@keyframes send-prompt {
+  from {
+    transform: translateX(-44%);
+  }
+  22%,
+  64% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(27%);
+  }
+}
+@keyframes receive-prompt {
+  28% {
+    opacity: 1;
+  }
+}
+@media (max-width: 960px) {
+  .closing {
+    padding: min(54vw, 208px) 16px 40px;
+    background: radial-gradient(ellipse at 50% 20%, #21211c, #09090a 68%);
+    text-align: center;
+    border-radius: 20px;
+  }
+  .closing-field {
+    inset: 0;
+    width: min(100%, 352px);
+    margin: -8px auto auto;
+  }
+
+  .landing .closing h2 {
+    margin-bottom: 24px;
+    font-size: clamp(38px, 11vw, 56px);
+  }
+  .closing .next {
+    max-width: none;
+    justify-content: center;
+  }
+}
+@media (max-width: 480px) {
+  .closing .next {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .landing .closing .copy-prompt {
+    width: 208px;
+    font-size: 15px;
+  }
+}

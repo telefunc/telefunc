@@ -1,15 +1,16 @@
-export { useRoom, useEditingByTask, Avatars, RemoteCursors }
+export { useRoom, useEditingByTask, usePeople, RemoteCursors }
 export type { Joined, RoomStatus }
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import '@telefunc/room/client'
-import { STATUSES, animalColors, initials, type Cursor, type Peer, type Status, type Task } from './board'
+import { STATUSES, type CaretMeta, type Cursor, type Drag, type Peer, type Status } from './board'
 import { api } from './useBoard'
-import { TaskCard } from './TaskCard'
+import { recall, remember } from './utils/memory'
+import { dragsOf } from './utils/useOthersDrags'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
-type RoomStatus = 'connecting' | 'connected' | 'error'
+type RoomStatus = 'connecting' | 'reconnecting' | 'connected' | 'error'
 
 function sameEditingByTask(prev: Map<string, Peer[]>, next: Map<string, Peer[]>): boolean {
   if (prev.size !== next.size) return false
@@ -28,11 +29,7 @@ function sameRemotes(prev: Map<string, RemoteMeta>, next: Map<string, RemoteMeta
   for (const [id, nextMeta] of next) {
     const prevMeta = prev.get(id)
     if (!prevMeta) return false
-    if (
-      prevMeta.name !== nextMeta.name ||
-      prevMeta.draggingId !== nextMeta.draggingId ||
-      prevMeta.isConnected !== nextMeta.isConnected
-    ) {
+    if (prevMeta.name !== nextMeta.name || prevMeta.isConnected !== nextMeta.isConnected) {
       return false
     }
   }
@@ -53,23 +50,26 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
         if (participant.id === joined.me.id || !participant.isConnected) continue
         const taskId = state.editing?.taskId
         if (!taskId) continue
-        const name = participantName(participant.identity)
-        const { color, ink } = animalColors(name)
         const list = next.get(taskId)
-        const peer = { id: participant.id, name, color, ink }
+        const peer = { id: participant.id, ...participant.meta }
         if (list) list.push(peer)
         else next.set(taskId, [peer])
       }
-      setByTask((prev) => (sameEditingByTask(prev, next) ? prev : next))
+      setByTask((prev) => {
+        if (sameEditingByTask(prev, next)) return prev
+        return next
+      })
     })
   }, [joined])
   return byTask
 }
 
-/** Exponential smoothing time constant (ms) for remote cursor rAF interpolation (absorbs cross-region network jitter). */
+/** Smooth out uneven delays between cursor updates. */
 const CURSOR_SMOOTHING_MS = 65
 
-/** Joins the board's room for as long as the component is mounted. */
+const JOIN_DELAYS_MS = [0, 500, 1000, 2000, 4000]
+
+/** Joins the board's room for as long as the component is mounted, again when it was lost. */
 function useRoom(boardId: string): { joined: Joined | undefined; status: RoomStatus; retry: () => void } {
   const [joined, setJoined] = useState<Joined>()
   const [status, setStatus] = useState<RoomStatus>('connecting')
@@ -80,75 +80,63 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
     let current: Joined | undefined
     let unmounted = false
     setJoined(undefined)
-    setStatus('connecting')
     void join()
     return () => {
       unmounted = true
-      if (current) void leave(current)
+      if (current) void close(current)
     }
     async function join() {
-      try {
-        current = await api.joinBoard(boardId)
-      } catch (err) {
-        console.error(err)
-        if (!unmounted) setStatus('error')
-        return
+      for (const delay of JOIN_DELAYS_MS) {
+        if (delay > 0 || attempt > 0) setStatus('reconnecting')
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (unmounted) return
+        try {
+          return enter(await api.joinBoard({ boardId, name: recall('name') ?? undefined }))
+        } catch (err) {
+          console.error(err)
+        }
+        if (unmounted) return
       }
-      if (unmounted) {
-        void leave(current)
-        return
-      }
+      setStatus('error')
+    }
+    function enter(entered: Joined) {
+      if (unmounted) return void close(entered)
+      current = entered
+      current.me.onLeave(() => {
+        if (unmounted === false) retry()
+      })
       setJoined(current)
       setStatus('connected')
     }
-  }, [boardId, attempt])
+  }, [boardId, attempt, retry])
+
+  useEffect(() => {
+    if (status === 'connected') return
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [status, retry])
 
   return { joined, status, retry }
 }
 
-async function leave(joined: Joined) {
-  try {
-    await joined.me.leave()
-  } catch {
-    // Closing the handle below cleans up the connection even if leave failed.
+function usePeople(joined?: Joined) {
+  const subscribe = useCallback((update: () => void) => joined?.room.onChange(update) ?? (() => {}), [joined])
+  const participants = useSyncExternalStore(subscribe, () => joined?.room.snapshot().participants) ?? []
+  async function rename(name: string) {
+    await joined?.me.updateMeta({ name })
+    remember('name', name)
   }
-  await close(joined)
+  return participants.map(({ id, meta, isConnected }) => ({
+    ...meta,
+    id,
+    away: isConnected === false,
+    ...(id === joined?.me.id && { detail: 'You', rename }),
+  }))
 }
 
-function Avatars({ joined }: { joined: Joined }) {
-  const { participants } = useSyncExternalStore(joined.room.onChange, joined.room.snapshot)
-  const shown = participants.slice(0, 6)
-  return (
-    <div className="avatars" aria-label={`${participants.length} online`}>
-      {shown.map(({ id, identity, isConnected }) => {
-        const name = participantName(identity)
-        const { color, ink } = animalColors(name)
-        return (
-          <span
-            key={id}
-            className={isConnected ? 'avatar' : 'avatar avatar--offline'}
-            style={{ background: color, color: ink }}
-            title={id === joined.me.id ? `${name} (you)` : isConnected ? name : `${name} (offline)`}
-          >
-            {initials(name)}
-          </span>
-        )
-      })}
-      {participants.length > shown.length && (
-        <span className="avatar avatar--more">+{participants.length - shown.length}</span>
-      )}
-    </div>
-  )
-}
-
-type RemoteMeta = { name: string; draggingId: string | undefined; isConnected: boolean }
+type RemoteMeta = CaretMeta & { isConnected: boolean }
 type Box = { left: number; top: number; width: number }
-type Motion = { cursor: Cursor; x: number; y: number; initialized: boolean }
-
-function participantName(identity: string | null): string {
-  if (!identity) throw new Error('Expected room participant to have an assigned identity.')
-  return identity
-}
+type Motion = { drags: Drag[]; cursor: Cursor; x: number; y: number; initialized: boolean }
 
 function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: number; y: number } | null {
   const index = Math.min(STATUSES.length - 1, Math.floor(cursor.x * STATUSES.length))
@@ -161,10 +149,17 @@ function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: numb
 }
 
 /** The other participants' cursors, and the card each one drags, smoothed at display refresh rate via rAF. */
-function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task[]; columns: readonly Status[] }) {
+function RemoteCursors({
+  joined,
+  columns,
+  holdCard,
+}: {
+  joined: Joined
+  columns: readonly Status[]
+  holdCard: (id: string, pointer: Cursor, grab: Cursor) => void
+}) {
   const [remotes, setRemotes] = useState<Map<string, RemoteMeta>>(new Map())
   const overlay = useRef<HTMLDivElement>(null)
-  const boxesRef = useRef<Partial<Record<Status, Box>>>({})
   const motionsRef = useRef(new Map<string, Motion>())
   const elsRef = useRef(new Map<string, HTMLDivElement>())
 
@@ -173,29 +168,28 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
   useLayoutEffect(() => {
     const board = overlay.current?.parentElement
     if (!board) throw new Error('Missing board element for remote cursors.')
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let boxes: Partial<Record<Status, Box>> = {}
+    let frame: number | undefined
+    let last = 0
+    function schedule() {
+      frame ??= requestAnimationFrame(tick)
+    }
     const measure = () => {
       const next: Partial<Record<Status, Box>> = {}
       for (const column of board.querySelectorAll<HTMLElement>(':scope > [data-status]')) {
         const { offsetLeft: left, offsetTop: top, offsetWidth: width } = column
-        next[column.dataset.status as Status] = { left, top, width }
+        const status = STATUSES.find((value) => value === column.dataset.status)
+        if (status) next[status] = { left, top, width }
       }
-      boxesRef.current = next
+      boxes = next
+      schedule()
     }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(board)
-    return () => observer.disconnect()
-  }, [shownColumns])
-
-  // Continuous 60/120 Hz exponential interpolation directly on DOM transform (zero React re-renders per frame).
-  useEffect(() => {
-    let raf = 0
-    let last = performance.now()
-    const tick = (now: number) => {
-      const dt = Math.min(64, Math.max(0, now - last))
+    function tick(now: number) {
+      frame = undefined
+      const dt = Math.min(32, Math.max(0, now - last))
       last = now
       const alpha = 1 - Math.exp(-dt / CURSOR_SMOOTHING_MS)
-      const boxes = boxesRef.current
       for (const [id, motion] of motionsRef.current) {
         const el = elsRef.current.get(id)
         if (!el) continue
@@ -205,64 +199,78 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
           continue
         }
         el.style.visibility = 'visible'
-        if (!motion.initialized) {
+        const distance = Math.hypot(target.x - motion.x, target.y - motion.y)
+        if (reduced.matches || distance < 0.25 || motion.initialized === false) {
           motion.x = target.x
           motion.y = target.y
           motion.initialized = true
         } else {
           motion.x += (target.x - motion.x) * alpha
           motion.y += (target.y - motion.y) * alpha
+          schedule()
         }
         el.style.transform = `translate3d(${motion.x}px, ${motion.y}px, 0)`
+        for (const { id, grab } of motion.drags) {
+          if (grab && grab.x >= 0 && grab.x <= 1 && grab.y >= 0 && grab.y <= 1) holdCard(id, motion, grab)
+        }
       }
-      raf = requestAnimationFrame(tick)
     }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [])
 
-  useEffect(() => {
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(board)
     const unsubscribe = joined.room.onPresence((entries) => {
       const active = new Map<string, RemoteMeta>()
       for (const { participant, state } of entries) {
         if (participant.id === joined.me.id || !state.cursor) continue
         const existing = motionsRef.current.get(participant.id)
+        let drags: Drag[] = []
+        if (participant.isConnected) drags = dragsOf(state)
         if (existing) {
+          existing.drags = drags
           existing.cursor = state.cursor
         } else {
-          const initial = project(state.cursor, boxesRef.current)
+          const initial = project(state.cursor, boxes)
           motionsRef.current.set(participant.id, {
             cursor: state.cursor,
+            drags,
             x: initial?.x ?? 0,
             y: initial?.y ?? 0,
             initialized: initial !== null,
           })
         }
-        active.set(participant.id, {
-          name: participantName(participant.identity),
-          draggingId: state.draggingId,
-          isConnected: participant.isConnected,
-        })
+        active.set(participant.id, { ...participant.meta, isConnected: participant.isConnected })
       }
       for (const id of motionsRef.current.keys()) {
         if (!active.has(id)) motionsRef.current.delete(id)
       }
-      // Re-render only when peers appear, leave, reconnect, or change dragged card.
-      setRemotes((prev) => (sameRemotes(prev, active) ? prev : active))
+      schedule()
+      // Re-render only when peers appear, leave, or reconnect.
+      setRemotes((prev) => {
+        if (sameRemotes(prev, active)) return prev
+        return active
+      })
     })
     return () => {
+      observer.disconnect()
+      if (frame !== undefined) cancelAnimationFrame(frame)
       unsubscribe()
       motionsRef.current.clear()
       setRemotes(new Map())
     }
-  }, [joined])
+  }, [joined, shownColumns, holdCard])
 
   return (
     <div ref={overlay} className="cursors" aria-hidden>
-      {[...remotes].map(([id, { name, draggingId, isConnected }]) => {
-        const { color, ink } = animalColors(name)
-        const dragged = draggingId && tasks.find((task) => task.id === draggingId)
+      {[...remotes].map(([id, { name, color, ink, isConnected }]) => {
         const motion = motionsRef.current.get(id)
+        const style: React.CSSProperties = { visibility: 'hidden' }
+        if (motion?.initialized) {
+          style.visibility = 'visible'
+          style.transform = `translate3d(${motion.x}px, ${motion.y}px, 0)`
+        }
+        let className = 'cursor'
+        if (!isConnected) className += ' cursor--offline'
         return (
           <div
             key={id}
@@ -270,11 +278,8 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
               if (el) elsRef.current.set(id, el)
               else elsRef.current.delete(id)
             }}
-            className={isConnected ? 'cursor' : 'cursor cursor--offline'}
-            style={{
-              visibility: motion?.initialized ? 'visible' : 'hidden',
-              transform: motion?.initialized ? `translate3d(${motion.x}px, ${motion.y}px, 0)` : undefined,
-            }}
+            className={className}
+            style={style}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M1 1l5.5 14 2-6 6-2z" fill={color} stroke="white" strokeWidth="1.2" strokeLinejoin="round" />
@@ -282,11 +287,6 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
             <span className="cursor__name" style={{ background: color, color: ink }}>
               {name}
             </span>
-            {dragged && (
-              <div className="cursor__ghost" style={{ borderColor: color }}>
-                <TaskCard task={dragged} compact />
-              </div>
-            )}
           </div>
         )
       })}

@@ -1,167 +1,164 @@
-export { useBoardDnd, DROP_ANIMATION }
+export { useBoardDnd, dropAnimation, cardGap }
 
 import {
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
-  closestCenter,
-  closestCorners,
-  defaultDropAnimationSideEffects,
   useSensor,
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
-  type DragOverEvent,
+  type DragMoveEvent,
   type DragStartEvent,
   type DropAnimation,
+  type KeyboardCoordinateGetter,
 } from '@dnd-kit/core'
-import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { useCallback, useRef, useState } from 'react'
-import { STATUSES, type Status, type Task } from '../board'
+import { useState } from 'react'
+import { STATUSES, moveTo, type Place, type Status, type Task } from '../board'
 
-const DROP_ANIMATION: DropAnimation = {
-  duration: 200,
-  easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
-  sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }),
+const cardGap = 8
+
+// Enter opens the card.
+const keyboardCodes = { start: ['Space'], cancel: ['Escape'], end: ['Space'] }
+
+function dropAnimation(): DropAnimation | null {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
+  return {
+    duration: 200,
+    easing: 'ease-out',
+  }
 }
 
-/** Manages dnd-kit sensors, cross-column collision detection, live drag preview order, and midpoint drops. */
+/** One's own drag. The list has the card where a drop would put it, all the while. */
 function useBoardDnd({
   tasks,
-  onStart,
-  onMove,
-  onFinish,
+  onHold,
+  onDrop,
+  onCancel,
 }: {
   tasks: Task[]
-  onStart: (taskId: string) => void
-  onMove: (task: Task, status: Status, position: number) => void
-  onFinish: () => void
+  onHold: (place: Place, byPointer: boolean) => void
+  onDrop: (place: Place) => void
+  onCancel: (id: string) => void
 }) {
-  const [activeId, setActiveId] = useState<string | null>(null)
-  const [dragOrder, setDragOrder] = useState<Task[] | null>(null)
-
+  const [place, setPlace] = useState<Place>()
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     // A short press picks a card up, as a swipe scrolls the board
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, { coordinateGetter: nextPlace, keyboardCodes }),
   )
+  let displayedTasks = tasks
+  if (place) displayedTasks = moveTo(tasks, place)
 
-  const displayedTasks = dragOrder ?? tasks
-  const displayedTasksRef = useRef(displayedTasks)
-  displayedTasksRef.current = displayedTasks
-  const activeTask = activeId ? displayedTasks.find((t) => t.id === activeId) : undefined
-
-  // Choose the column by horizontal band so vertical reflow during cross-column drags never oscillates.
-  const collisionDetection = useCallback<CollisionDetection>((args) => {
-    const columnContainers = args.droppableContainers.filter((c) => isStatus(String(c.id)))
-    if (columnContainers.length === 0) return closestCorners(args)
-
-    const x = args.pointerCoordinates?.x ?? args.collisionRect.left + args.collisionRect.width / 2
-    let bestColumn = columnContainers[0]
-    let bestDistance = Infinity
-    for (const column of columnContainers) {
-      const rect = args.droppableRects.get(column.id)
-      if (!rect) continue
-      const distance = Math.max(0, rect.left - x, x - rect.right)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        bestColumn = column
-      }
-    }
-    const targetStatus = bestColumn.id as Status
-    const taskIds = new Set(displayedTasksRef.current.filter((t) => t.status === targetStatus).map((t) => t.id))
-    const cardsInColumn = args.droppableContainers.filter((c) => taskIds.has(String(c.id)))
-    if (cardsInColumn.length === 0) return [{ id: targetStatus }]
-    const cardHits = closestCenter({ ...args, droppableContainers: cardsInColumn })
-    return cardHits.length > 0 ? cardHits : [{ id: targetStatus }]
-  }, [])
-
-  function finishDrag() {
-    setActiveId(null)
-    setDragOrder(null)
-    onFinish()
+  function hold(next: Place, activatorEvent: Event) {
+    setPlace(next)
+    onHold(next, activatorEvent instanceof KeyboardEvent === false)
   }
 
-  function onDragStart({ active }: DragStartEvent) {
+  function onDragStart({ active, activatorEvent }: DragStartEvent) {
+    const task = tasks.find(({ id }) => id === active.id)
+    if (task) hold({ id: task.id, status: task.status, position: task.position }, activatorEvent)
+  }
+
+  function onDragMove({ active, collisions, activatorEvent }: DragMoveEvent) {
+    const task = tasks.find(({ id }) => id === active.id)
+    const status = STATUSES.find((value) => value === collisions?.[0]?.id)
+    const card = active.rect.current.translated
+    if (!task || !status || !card) return
+    const position = positionAt(tasks, task, status, indexAt(status, task.id, card.top))
+    if (status === place?.status && position === place.position) return
+    hold({ id: task.id, status, position }, activatorEvent)
+  }
+
+  function onDragEnd({ active }: DragEndEvent) {
     const id = String(active.id)
-    setActiveId(id)
-    setDragOrder([...tasks])
-    onStart(id)
-  }
-
-  function onDragOver({ active, over }: DragOverEvent) {
-    if (!over) return
-    const activeTaskId = String(active.id)
-    const overId = String(over.id)
-    if (activeTaskId === overId) return
-
-    setDragOrder((current) => {
-      if (!current) return current
-      const activeIndex = current.findIndex((t) => t.id === activeTaskId)
-      if (activeIndex < 0) return current
-      const moving = current[activeIndex]
-      const overTask = isStatus(overId) ? undefined : current.find((t) => t.id === overId)
-      const targetStatus: Status = overTask ? overTask.status : isStatus(overId) ? overId : moving.status
-      if (moving.status === targetStatus) return current
-
-      const next = current.filter((t) => t.id !== activeTaskId)
-      const moved: Task = { ...moving, status: targetStatus }
-      if (overTask) {
-        const insertAt = next.findIndex((t) => t.id === overTask.id)
-        const isBelow =
-          active.rect.current.translated && active.rect.current.translated.top > over.rect.top + over.rect.height / 2
-        next.splice(insertAt + (isBelow ? 1 : 0), 0, moved)
-      } else {
-        next.push(moved)
-      }
-      return next
-    })
-  }
-
-  function onDragEnd({ active, over }: DragEndEvent) {
-    const id = String(active.id)
-    const overId = over ? String(over.id) : null
-    const original = tasks.find((t) => t.id === id)
-    const finalList = dragOrder
-    finishDrag()
-
-    if (!original || !finalList) return
-    const moved = finalList.find((t) => t.id === id)
-    if (!moved) return
-    let columnTasks = finalList.filter((t) => t.status === moved.status)
-    let newIndex = columnTasks.findIndex((t) => t.id === id)
-    if (overId && overId !== id) {
-      const overIndex = columnTasks.findIndex((t) => t.id === overId)
-      if (overIndex >= 0 && newIndex >= 0 && overIndex !== newIndex) {
-        columnTasks = arrayMove(columnTasks, newIndex, overIndex)
-        newIndex = overIndex
-      }
-    }
-    const oldColumn = tasks.filter((t) => t.status === original.status)
-    const oldIndex = oldColumn.findIndex((t) => t.id === id)
-    if (moved.status === original.status && newIndex === oldIndex) return
-
-    onMove(original, moved.status, positionAt(columnTasks, newIndex))
+    const task = tasks.find((task) => task.id === id)
+    setPlace(undefined)
+    if (!task || !place) return onCancel(id)
+    if (task.status === place.status && task.position === place.position) return onCancel(id)
+    onDrop(place)
   }
 
   return {
-    activeId,
-    activeTask,
+    activeTask: displayedTasks.find(({ id }) => id === place?.id),
     displayedTasks,
-    dndProps: { sensors, collisionDetection, onDragStart, onDragOver, onDragEnd, onDragCancel: finishDrag },
+    dndProps: {
+      sensors,
+      collisionDetection: columnAt,
+      onDragStart,
+      onDragMove,
+      onDragEnd,
+      onDragCancel({ active }: DragEndEvent) {
+        setPlace(undefined)
+        onCancel(String(active.id))
+      },
+    },
   }
 }
 
-function isStatus(id: string): id is Status {
-  return (STATUSES as readonly string[]).includes(id)
+/** The column under the pointer, or the closest one beside it. */
+const columnAt: CollisionDetection = ({ droppableContainers, droppableRects, pointerCoordinates, collisionRect }) => {
+  const x = pointerCoordinates?.x ?? collisionRect.left + collisionRect.width / 2
+  let closest = Infinity
+  let column = droppableContainers[0]
+  for (const container of droppableContainers) {
+    const rect = droppableRects.get(container.id)
+    if (!rect) continue
+    const distance = Math.max(0, rect.left - x, x - rect.right)
+    if (distance >= closest) continue
+    closest = distance
+    column = container
+  }
+  return [{ id: column.id }]
 }
 
-function positionAt(columnTasks: Task[], index: number): number {
-  const before = columnTasks[index - 1]?.position
-  const after = columnTasks[index + 1]?.position
+/** The place whose top is the closest to that of the held card. Where the held card is now doesn't matter. */
+function indexAt(status: Status, heldId: string, top: number): number {
+  const column = document.querySelector(`[data-status="${status}"] .column__cards`)
+  if (!column) return 0
+  let edge = column.getBoundingClientRect().top
+  let index = 0
+  for (const slot of column.querySelectorAll<HTMLElement>('.slot')) {
+    if (slot.dataset.task === heldId) continue
+    const step = slot.offsetHeight + cardGap
+    if (top < edge + step / 2) break
+    edge += step
+    index++
+  }
+  return index
+}
+
+function positionAt(tasks: Task[], task: Task, status: Status, index: number): number {
+  const column = tasks.filter((other) => other.status === status)
+  if (column.indexOf(task) === index) return task.position
+  const others = column.filter((other) => other !== task)
+  const before = others[index - 1]?.position
+  const after = others[index]?.position
   if (before !== undefined && after !== undefined) return (before + after) / 2
   if (before !== undefined) return before + 1000
   if (after !== undefined) return after - 1000
-  return Date.now()
+  return task.position
+}
+
+/** An arrow key takes the card past the next one in its column, or to the column beside. */
+const nextPlace: KeyboardCoordinateGetter = (event, { active, currentCoordinates: { x, y }, context }) => {
+  const slot = context.draggableNodes.get(active)?.node.current
+  const column = slot?.closest<HTMLElement>('[data-status]')
+  if (!slot || !column) return
+  const { top } = slot.getBoundingClientRect()
+  if (event.code === 'ArrowUp') return { x, y: top - stepOver(slot.previousElementSibling) }
+  if (event.code === 'ArrowDown') return { x, y: top + stepOver(slot.nextElementSibling) }
+  if (event.code === 'ArrowLeft') return { x: x + stepTo(column, column.previousElementSibling), y }
+  if (event.code === 'ArrowRight') return { x: x + stepTo(column, column.nextElementSibling), y }
+}
+
+function stepOver(slot: Element | null): number {
+  if (slot === null) return 0
+  return slot.getBoundingClientRect().height + cardGap
+}
+
+function stepTo(from: HTMLElement, to: Element | null): number {
+  if (to?.matches('[data-status]') !== true) return 0
+  return to.getBoundingClientRect().left - from.getBoundingClientRect().left
 }

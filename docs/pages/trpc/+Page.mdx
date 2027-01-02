@@ -1,0 +1,113 @@
+import { Link } from '@gemstack/docpress'
+import Client from '../start/object/Client.mdx'
+
+Keep your Zod schemas and database functions.
+
+<div className="renamed">
+
+| In tRPC | In Telefunc |
+|---|---|
+| A router | An <Link href="/start/object">object of functions</Link> |
+| `.query()`, `.mutation()` | An async function |
+| `.input(z.string())` | `shield(z.string(), …)` without a plugin |
+| `ctx` | <Link href="/getContext">`getContext()`</Link> |
+| `protectedProcedure` | A function you call first |
+| `throw new TRPCError({ code: 'FORBIDDEN' })` | <Link href="/Abort">`throw Abort()`</Link> |
+| `throw new TRPCError({ code: 'BAD_REQUEST', message })` | <Link href="/validation#your-own-rules">`return { error: message }`</Link> |
+| `.subscription()` | A <Link href="/live">live query</Link> for rows, an <Link href="/stream#async-generator">async generator</Link> for a finite stream |
+
+</div>
+
+## Your router{#router}
+
+```ts ts-only
+// telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+import { createUser, findUser } from './server/users'
+
+export const telefunctions = {
+  onLoadUser: shield(z.string(), async (id) => findUser(id)),
+  onCreateUser: shield(z.object({ name: z.string() }), async (user) => {
+    return createUser(user.name)
+  }),
+}
+export type Telefunctions = typeof telefunctions
+```
+
+Serve the object at `/_telefunc` with <Link href="/start/object#serve">`new Telefunc({ telefunctions })`</Link>.
+
+## Your calls{#calls}
+
+Create the client next to `telefunctions.ts`.
+
+<Client />
+
+```ts ts-only
+// Users.ts
+// Environment: client
+
+import { api } from './api'
+
+// trpc.userById.query('42')
+const user = await api.onLoadUser('42')
+// trpc.userCreate.mutate({ name: 'Alice' })
+const created = await api.onCreateUser({ name: 'Alice' })
+```
+
+> With TanStack Query, use `queryFn: () => api.onLoadUser('42')` with `queryKey: ['user', '42']`.
+
+## Who's allowed{#permissions}
+
+Call <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> first in each protected function:
+
+```ts ts-only
+// telefunctions.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export const telefunctions = {
+  /* ... */
+  onCreateUser: shield(z.object({ name: z.string() }), async (user) => {
+    getSignedInUser() // Throws Abort('signed-out') if you're signed out
+    return createUser(user.name)
+  }),
+}
+```
+
+## Your subscriptions{#subscriptions}
+
+To keep a list up to date, return a <Link href="/live">live query</Link>. With TanStack Query, use <Link href="/tanstack-query#live">`watch()`</Link>.
+
+For one build's log, keep your generator. Give the log reader the call's <Link href="/onClose#context-signal">`signal`</Link> so it can stop when the page closes:
+
+```ts ts-only
+// telefunctions.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+import { readBuildLog } from './server/build'
+
+export const telefunctions = {
+  /* ... */
+  async *onBuildLog() {
+    yield* readBuildLog(getContext().signal)
+  },
+}
+```
+
+```ts ts-only
+// Build.ts
+// Environment: client
+
+import { api } from './api'
+
+for await (const line of api.onBuildLog()) showLine(line)
+```
+
+## Move one function at a time
+
+Keep `/trpc` and `/_telefunc` side by side as you switch calls to `api`.

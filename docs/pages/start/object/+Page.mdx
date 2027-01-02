@@ -1,0 +1,122 @@
+import { Link } from '@gemstack/docpress'
+import Functions from './Functions.mdx'
+import NodeServer from './NodeServer.mdx'
+
+You can use Telefunc without a plugin. Put your functions in one object and give the client its type.
+
+> <Link href="/trpc">Coming from tRPC?</Link>
+
+## 1. Write your functions{#functions}
+
+```shell
+npm install telefunc zod
+```
+
+Put this file in `server/`.
+
+<Functions />
+
+<Link href="/shield">`shield()`</Link> checks the arguments on the server.
+
+## 2. Create the client{#client}
+
+Use `import type` with <Link href="/createClient">`createClient()`</Link> to keep server code out of the browser:
+
+```ts ts-only
+// src/api.ts
+// Environment: server & client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../server/telefunctions'
+
+export const api = createClient<Telefunctions>()
+```
+
+## 3. Serve them{#serve}
+
+In <Link href="/start#set-it-up">your framework's handler</Link>, skip the plugin and import `telefunctions` from `server/telefunctions.ts`:
+
+```ts
+const telefunc = new Telefunc({ telefunctions })
+```
+
+> In Next.js, set `url: '/api/telefunc'` in `createClient()` to match the route. Call `telefunctions.onLoad()` directly in a Server Component.
+
+### On a server of your own{#own-server}
+
+A complete Node.js server with Hono:
+
+<NodeServer />
+
+See also <Link href="/Telefunc#setup">Express</Link>, <Link href="/Telefunc#runtimes">Bun, Deno and Cloudflare Workers</Link>, and <Link href="/nestjs">NestJS</Link>.
+
+### Connect your dev server{#proxy}
+
+If your frontend runs on another port, proxy `/_telefunc` to port 3000:
+
+```ts
+// vite.config.ts
+
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  // Keep your plugins
+  server: {
+    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+  },
+})
+```
+
+With Angular CLI, put the proxy in `proxy.conf.json` and start with `ng serve --proxy-config proxy.conf.json`:
+
+```json
+{
+  "/_telefunc": { "target": "http://localhost:3000", "ws": true }
+}
+```
+
+## 4. Call them from your component{#call}
+
+```ts ts-only
+// src/TodoList.ts
+// Environment: client
+
+import { api } from './api'
+
+const todos = await api.onNewTodo('Buy bread')
+render(todos) // Buy milk, Buy bread
+```
+
+> Rendering on the server? Pass `{ telefunctions, client: api }` to <Link href="/createClient#server-side-rendering">`new Telefunc()`</Link> to call your functions directly, without HTTP.
+
+## Follow the other guides{#guides}
+
+<div className="renamed">
+
+| In a guide | In your app |
+|---|---|
+| Export `onLoad` from `TodoList.telefunc.ts` | Add `onLoad` to `telefunctions` |
+| `onNewTodo(text: string)` | `onNewTodo: shield(z.string(), async (text) => { /* ... */ })` |
+| `await onNewTodo(text)` | `await api.onNewTodo(text)` |
+
+</div>
+
+## Add-on packages
+
+Without a plugin, import each add-on once on each side. For example, for <Link href="/room">rooms</Link>:
+
+```ts
+// server/telefunctions.ts
+// Environment: server
+
+import '@telefunc/room/server'
+```
+
+```ts
+// src/api.ts
+// Environment: server & client
+
+import '@telefunc/room/client'
+```
+
+For <Link href="/live">live queries</Link>, you only need `import '@telefunc/live/client'` in `api.ts`.

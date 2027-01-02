@@ -1,0 +1,105 @@
+import { Link, RepoLink } from '@gemstack/docpress'
+import { LiveDemo } from '../../../components/LiveDemo/LiveDemo'
+
+Five small programs, each with a mistake. Fix one, alone or together: everyone in the room types in the same code and sees the tests run.
+
+<LiveDemo demo="pairProgramming" />
+
+## How it's made
+
+| What you see | What the function returns | Package |
+|---|---|---|
+| Code that several people write | A Yjs document that pages can edit | <Link href="/yjs">`@telefunc/yjs`</Link> |
+| Names and cursors | A room | <Link href="/room">`@telefunc/room`</Link> |
+| Run and Stop, which work for everyone | Functions | <Link href="/stream#returned-functions">`telefunc`</Link> |
+
+### Open a room
+
+```ts ts-only
+// src/worker.ts
+// Environment: server
+
+openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
+  const room: PeopleRoom = await Room.getOrCreate(roomId ?? nanoid())
+  Room.allow(room, { presence: true })
+  const identity = await identityOf(visitorKey)
+  const meta = newMember(room.getParticipants().map((p) => p.meta), name)
+  const me = await room.join({ identity, unique: 'replace', meta })
+  const [doc, progress] = await Promise.all([
+    openDoc(room, 'code'),
+    openDoc(room, 'progress'),
+  ])
+  Doc.allow(doc, { edit: true }) // [!code highlight]
+
+  return {
+    room,
+    me,
+    doc,
+    progress,
+    startRun: shield(ProblemId, Code, async (problemId, code) => {
+      const startedAt = Date.now()
+      const by = { id: me.id, name: me.meta.name }
+      const report: Report = { status: 'running', note: '', results: [], logs: [] }
+      runsOf(progress).set(problemId, { ...report, startedAt, by, code })
+      return startedAt
+    }),
+  }
+}),
+```
+
+Only the server edits the progress document. Everyone sees who started a run, and the browser uses `startedAt` to report the result for that run.
+
+Both documents live in the room, and each is saved on its own:
+
+```ts ts-only
+// src/worker.ts
+// Environment: server
+
+function openDoc(room: PeopleRoom, name: DocName) {
+  const saved = env.SavedDoc.getByName(room.id)
+  return Doc.open({
+    room,
+    name,
+    load: () => saved.load(name),
+    save: (bytes) => saved.save(name, bytes),
+  })
+}
+```
+
+### Connect the editor
+
+Pass the document and cursors to [CodeMirror](https://codemirror.net)'s Yjs plugin:
+
+```tsx ts-only
+// src/Editor.tsx
+// Environment: client
+
+const visitorKey = nanoid()
+const { me, doc } = await api.openRoom({ roomId, visitorKey, name })
+const extension = yCollab(doc.getText(problemId), doc.awareness(me))
+```
+
+Simplified from <RepoLink path="/examples/pair-programming" />.
+
+### Where the code runs
+
+It runs in the browser of the person who presses **Run**, and never on the server. Other people may have written it, so it runs in a frame of its own, without a network and without access to the page.
+
+## Run it yourself
+
+```zsh
+git clone https://github.com/telefunc/telefunc
+cd telefunc/
+pnpm install
+pnpm run build
+cd examples/pair-programming/
+pnpm run dev
+```
+
+Open `http://localhost:3000` in two tabs. You don't need a Cloudflare account.
+
+## See also
+
+- <Link href="/yjs" />
+- <Link href="/room" />
+- <Link href="/stream#returned-functions">Return a function</Link>

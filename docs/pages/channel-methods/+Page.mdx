@@ -1,0 +1,48 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To send your first message, follow <Link href="/channel">the guide</Link>.
+
+## `new Channel()`
+
+```ts ts-only
+// Environment: server
+
+import { Channel } from 'telefunc'
+
+const channel = new Channel<FromPage, FromServer>({ id, ack, schema })
+return channel.client // What the page gets
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `id` | A random UUID | A unique ID for the channel. |
+| `ack` | `false` | `true` makes each `send()` wait for the answer. For `sendBinary()`, set it per call. |
+| `schema` | | `{ fromPage?, fromServer? }`: a <Link href="/channel#schema">schema</Link> for the messages of each direction. |
+
+## Methods
+
+| Method | Description |
+|---|---|
+| `send(data)` | Send a message. Await it before sending the next. |
+| `send(data, { ack: true })` | Resolves to the listener's reply. |
+| `sendBinary(data)` | Send bytes. Await it before sending more. |
+| `sendBinary(data, { ack: true })` | Resolves to the binary listener's reply. |
+| `send(data, { lossy: true })` | A receiver that falls behind skips to the newest message. |
+| `sendBinary(data, { lossy: true })` | Send binary where only the newest message matters. |
+| `listen(cb)` | Receive messages. Return a value to ack. Returns an unlisten function. |
+| `listenBinary(cb)` | Receive binary. Return a value to ack. Returns an unlisten function. |
+| `messages({ signal? }?)` | `{ type, data }` of text and binary messages, in a `for await` loop. |
+| `onOpen(cb)` | Called when the channel opens. |
+| `onClose(cb)` | `cb(err)` when the channel closes. See <Link href="/errors#channels">errors</Link>. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. |
+| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
+| `isConnected` | Whether the other side is connected. |
+| `isClosed` | `true` once the channel starts closing. |
+| `opened` | Promise that resolves when the channel opens. |
+| `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
+| `close({ timeout? }?)` | Close once the pending messages arrived, within 5 seconds by default. Resolves with `null`, or with the error it ended with. |
+| `abort(value?)` | Close immediately. The other side gets an `Abort` with the value. |
+
+The two listen methods and all the `on…()` methods return a function that removes the callback. You can also pass `{ signal }` as the second argument to remove it on abort.

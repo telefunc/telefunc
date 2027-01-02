@@ -365,7 +365,7 @@ type BroadcastChannel<T = unknown> = {
    *  says its subscription didn't take effect. A telefunction the page calls after
    *  `subscribe()` runs once the subscription is in effect, or once the broadcast ended.
    *
-   *  https://telefunc.com/channel#chat-example */
+   *  https://telefunc.com/broadcast */
   subscribe(callback: BroadcastListener<T>, options?: { signal?: AbortSignal }): Unsubscribe
   publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck>
   /** As `subscribe()`, for binary publishes. */
@@ -436,8 +436,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
 
 type SubscribeOptions = {
   signal?: AbortSignal
-  /** Called when the subscription takes effect, and again each time messages it missed are gone: load what they changed
-   *  again. */
+  /** Called each time the subscription takes effect, including after the server reconnects. */
   onOpen?: () => void
 }
 
@@ -452,8 +451,8 @@ const Broadcast = {
     const payload = textPayload(stringifyValue(data, 'publish'), options?.lossy)
     return publishOnPlane({ key, kind: 'text' }, payload)
   },
-  /** Receive `(data, info)` for each publish to `key`, in effect once it gets
-   *  what any server publishes to `key`. */
+  /** Receive `(data, info)` for each publish to `key`. Returns a function to
+   *  unsubscribe. Its `opened` resolves when the subscription takes effect or you remove it. */
   subscribe<U = unknown>(key: string, callback: BroadcastListener<U>, options?: SubscribeOptions): Unsubscribe {
     return subscribeRoute({ key, kind: 'text' }, decodePublish<U>, callback, options)
   },

@@ -1,0 +1,221 @@
+@import 'tailwindcss';
+
+/* Each color for light and for dark. The page that embeds this one can choose with `?theme=`. */
+@theme inline {
+  --color-canvas: var(--paper);
+  --color-surface: var(--panel);
+  --color-raised: var(--panel);
+  --color-hover: var(--shade);
+  --color-line: var(--line);
+  --color-ink: var(--text);
+  --color-soft: var(--quiet);
+  --color-pass: light-dark(#0d7a43, #4fd08c);
+  --color-fail: light-dark(#c4291c, #ff8a7c);
+  --color-warn: light-dark(#8f5a00, #f0b84c);
+  --color-focus: var(--ring);
+
+  --font-sans: 'Instrument Sans Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+:root {
+  --ring: light-dark(#6752c7, #b6a8ff);
+  --code-keyword: light-dark(#1d5fd0, #82aaff);
+  --code-string: light-dark(#1a7441, #9ad6a5);
+  --code-number: light-dark(#a8480f, #f2ae7b);
+  --code-type: light-dark(#0b6c80, #7fd0de);
+  --code-function: light-dark(#7a3e9d, #d3aef0);
+  --code-comment: light-dark(#69717e, #858d9b);
+}
+
+#problems {
+  @media (min-width: 641px) {
+    inset-inline: 48px auto;
+  }
+  & button {
+    justify-content: space-between;
+    font-weight: 500;
+    &[aria-current='true'] {
+      background: var(--shade);
+      font-weight: 650;
+    }
+  }
+}
+
+.room-bar button.problem-title {
+  font: inherit;
+  letter-spacing: inherit;
+  padding-inline: 6px;
+  margin-left: -6px;
+  & svg {
+    flex: none;
+  }
+}
+
+/* The search row carries the focus ring. */
+[cmdk-input]:focus-visible {
+  outline: none;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0s !important;
+      animation-duration: 0s !important;
+    }
+  }
+}
+
+/* CodeMirror, which names its own elements */
+.cm-editor {
+  @apply h-full font-mono text-[15px] max-lg:text-[13px];
+
+  &.cm-focused {
+    outline: none;
+  }
+
+  .cm-scroller {
+    font: inherit;
+    line-height: 1.65;
+    @media (max-width: 640px) {
+      line-height: 1.55;
+    }
+  }
+
+  .cm-content {
+    /* Room for the name over a caret on the first line */
+    padding: 18px 0 40px;
+    caret-color: var(--color-ink);
+  }
+
+  .cm-cursor {
+    border-left: 2px solid var(--color-ink);
+  }
+
+  .cm-gutters {
+    @apply border-none bg-surface text-soft;
+  }
+
+  .cm-lineNumbers .cm-gutterElement {
+    padding: 0 12px 0 16px;
+    @media (max-width: 640px) {
+      padding: 0 6px;
+    }
+  }
+
+  .cm-activeLine,
+  .cm-activeLineGutter {
+    background: color-mix(in srgb, var(--color-ink) 4%, transparent);
+  }
+
+  .cm-activeLineGutter {
+    color: var(--color-ink);
+  }
+
+  .cm-selectionBackground,
+  &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+    background: color-mix(in srgb, var(--color-focus) 24%, transparent);
+  }
+
+  .cm-matchingBracket {
+    background: color-mix(in srgb, var(--color-focus) 22%, transparent);
+    outline: none;
+  }
+
+  .cm-lintRange-error,
+  .cm-lintRange-warning {
+    background: none;
+    text-decoration: underline wavy var(--color-fail) 1px;
+    text-underline-offset: 4px;
+  }
+
+  .cm-lintRange-warning {
+    text-decoration-color: var(--color-warn);
+  }
+
+  .cm-ySelectionCaret {
+    display: inline-block;
+    height: 1.2em;
+    vertical-align: text-bottom;
+    border-width: 0 1px;
+  }
+
+  .cm-ySelectionCaretDot {
+    display: none;
+  }
+
+  /* Always shown, not only when someone points at the caret */
+  .cm-ySelectionInfo {
+    @apply rounded-sm px-1 font-sans text-[11px] font-medium;
+    padding-block: 1px;
+    top: -1.35em;
+    line-height: 1.2;
+    opacity: 1;
+  }
+}
+
+.cm-tooltip.cm-tooltip {
+  @apply overflow-hidden rounded-lg border border-line bg-raised text-ink shadow-lg;
+
+  &.cm-tooltip-hover {
+    @apply max-w-[min(32rem,90vw)] font-mono text-xs;
+  }
+
+  .cm-tooltip-section {
+    @apply border-line;
+  }
+
+  .cm-tooltip-section:not(.cm-tooltip-lint) {
+    @apply px-2.5 py-1.5 whitespace-pre-wrap;
+  }
+
+  &.cm-tooltip-hover > .cm-tooltip-section:empty {
+    display: none;
+  }
+
+  .cm-diagnostic {
+    @apply border-l-3 px-2.5 py-1.5 font-sans;
+  }
+
+  .cm-diagnostic-error {
+    border-color: var(--color-fail);
+  }
+
+  .cm-diagnostic-warning,
+  .cm-diagnostic-info {
+    border-color: var(--color-warn);
+  }
+
+  &.cm-tooltip-autocomplete > ul {
+    @apply max-h-52 p-1 font-mono text-xs;
+  }
+
+  &.cm-tooltip-autocomplete > ul > li {
+    @apply rounded-md px-1.5 py-1;
+  }
+
+  &.cm-tooltip-autocomplete > ul > li[aria-selected] {
+    @apply bg-hover text-ink;
+  }
+}
+
+.quick-info-keyword {
+  color: var(--code-keyword);
+}
+
+.quick-info-functionName,
+.quick-info-methodName {
+  color: var(--code-function);
+}
+
+.quick-info-interfaceName,
+.quick-info-aliasName,
+.quick-info-className {
+  color: var(--code-type);
+}

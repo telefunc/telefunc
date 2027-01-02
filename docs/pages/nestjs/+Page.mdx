@@ -1,111 +1,125 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
-Using Telefunc with [NestJS](https://nestjs.com).
+Call your [NestJS](https://nestjs.com) services from your frontend. Your controllers and routes stay as they are.
 
-Call your NestJS services from the client through telefunctions.
+## 1. Install Telefunc{#install}
 
-## 1. Install
+In both the NestJS and frontend folders:
 
 ```bash
 npm install telefunc
 ```
 
-## 2. Telefunctions
+## 2. Write your telefunctions{#telefunctions}
+
+Register `OrdersService` in your module:
 
 ```ts ts-only
-// src/api.ts
+// server/src/app.module.ts
+// Environment: server
+
+import { OrdersService } from './orders.service.js'
+
+@Module({
+  /* ... */
+  providers: [AppService, OrdersService], // [!code highlight]
+})
+export class AppModule {}
+```
+
+Put <Link href="/authentication#1-find-the-user">`auth.ts`</Link> and <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser.ts`</Link> in `server/src/` and pass `OrdersService` to your telefunctions:
+
+```ts ts-only
+// server/src/telefunctions.ts
 // Environment: server
 
 import { shield } from 'telefunc'
-import type { OrdersService } from './orders.service'
+import { getSignedInUser } from './getSignedInUser.js'
+import type { OrdersService } from './orders.service.js'
 
-export function createApi(orders: OrdersService) {
+export function createTelefunctions(orders: OrdersService) {
   return {
-    listOrders: async () => orders.list(),
-    createOrder: shield(shield.type.string, shield.type.number, async (sku, quantity) => orders.create(sku, quantity))
+    onLoadOrders: async () => orders.list(getSignedInUser().id),
+    onNewOrder: shield(
+      shield.type.string,
+      shield.type.number,
+      async (sku, quantity) => orders.create(getSignedInUser().id, sku, quantity),
+    ),
   }
 }
 
-export type Api = ReturnType<typeof createApi>
+export type Telefunctions = ReturnType<typeof createTelefunctions>
 ```
 
-## 3. Middleware
+## 3. Add the middleware{#middleware}
+
+With NestJS's default Express adapter, add this after `NestFactory.create()` and before `app.listen()`:
 
 ```ts ts-only
-// src/main.ts
+// server/src/main.ts
 // Environment: server
 
-import { NestFactory } from '@nestjs/core'
 import type { NextFunction, Request, Response } from 'express'
+import { provideTelefuncContext } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
-import { AppModule } from './app.module'
-import { createApi } from './api'
-import { OrdersService } from './orders.service'
+import { getUser } from './auth.js'
+import { OrdersService } from './orders.service.js'
+import { createTelefunctions } from './telefunctions.js'
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule)
-  const telefunc = new Telefunc({ telefunctions: createApi(app.get(OrdersService)) })
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    telefunc.serve({ req, res }).then((handled) => {
-      if (!handled) next()
-    }, next)
+// Inside bootstrap()
+const telefunctions = createTelefunctions(app.get(OrdersService))
+const telefunc = new Telefunc({ telefunctions })
+
+app.use(async (req: Request, res: Response, next: NextFunction) => {
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' })
+  const user = await getUser(headers)
+  await provideTelefuncContext({ user }, async () => {
+    const isHandled = await telefunc.serve({ req, res })
+    if (!isHandled) next()
   })
-  await app.listen(3000)
-}
-bootstrap()
+})
 ```
 
-> Telefunc answers the client's calls and leaves every other request to your NestJS routes. This middleware is for NestJS's default Express platform (`@nestjs/platform-express`).
+<Link href="/Telefunc">`telefunc.serve()`</Link> handles Telefunc calls. Other requests go to your NestJS routes.
 
-## 4. Client
+## 4. Call them from your frontend{#client}
 
-```ts
-// client/api.ts
+Build your NestJS app, and import the types from `server/dist`:
+
+```ts ts-only
+// client/src/orders.ts
 // Environment: client
 
 import { createClient } from 'telefunc/client'
-import type { Api } from '../server/src/api'
+import type { Telefunctions } from '../../server/dist/telefunctions'
 
-export const api = createClient<Api>()
+const api = createClient<Telefunctions>()
+const order = await api.onNewOrder('product-xyz', 3)
 ```
 
-```ts
-// client/OrderForm.ts
-// Environment: client
+## If your server is on another domain{#different-domain}
 
-import { api } from './api'
-
-const order = await api.createOrder('product-xyz', 3)
-```
-
-> Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
-
-> To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
-
-## Different domain
-
-If your NestJS backend runs on another domain than your frontend, pass its URL to <Link href="/createClient">`createClient()`</Link>:
-
-```ts
-// client/api.ts
-// Environment: client
-
-export const api = createClient<Api>({ url: 'https://api.example.com/_telefunc' })
-```
-
-Then enable CORS for your frontend's origin, before `app.use()`:
+Pass its URL and send the session cookie with each request:
 
 ```ts ts-only
-// src/main.ts
-// Environment: server
+// client/src/orders.ts
+// Environment: client
 
-const app = await NestFactory.create(AppModule)
-app.enableCors({ origin: 'https://app.example.com' })
-app.use(/* ... */)
+const api = createClient<Telefunctions>({
+  url: 'https://api.example.com/_telefunc',
+  fetch: (url, options) => fetch(url, { ...options, credentials: 'include' }),
+})
 ```
 
-## See also
+Allow your frontend's origin before `app.use()`:
 
-- <Link href="/createClient" />
-- <Link href="/Telefunc" />
-- <Link href="/shield" />
+```ts ts-only
+// server/src/main.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+const origin = 'https://app.example.com'
+app.enableCors({ origin, credentials: true })
+config.channel.allowedOrigins = [origin] // WebSocket
+```

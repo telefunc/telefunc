@@ -66,7 +66,6 @@ async function findInFiles(runContext: FindContext, telefuncFilePath: string): P
   }
   return null
 
-  // slopzero-ignore deleted-invariant: it checked `config.telefuncFiles`, which is gone
   function getNotFoundErrMsg(): string {
     let errMsg = `Telefunction ${formatTelefuncId(runContext)} not found: `
     if (!catalog) {

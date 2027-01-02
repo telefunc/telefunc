@@ -1,6 +1,6 @@
 // The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale. Given an
 // `onChange()` callback, it calls its telefunction again each time it does; given an `onStale()` callback, it calls that.
-// Registered by importing `@telefunc/live/wire`, which telefunc does in the browser for every `.telefunc` file: a
+// Registered by importing `@telefunc/live/client`, which telefunc does in the browser for every `.telefunc` file: a
 // response carrying a `Live` can't arrive before it.
 
 import { Abort, NetworkError, config } from 'telefunc/client'
@@ -87,7 +87,10 @@ class ClientLive<T> implements Live<T> {
   }
 
   onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
-    assertUsage(this.mode !== 'stale', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
+    assertUsage(
+      this.mode !== 'stale',
+      'Use either `onChange()` or `onStale()` on a `Live`, not both. See https://telefunc.com/live-methods#live-query',
+    )
     // Before choosing the mode: a callback that is never added doesn't make it fetch again.
     if (this.isClosed || opts?.signal?.aborted) return () => {}
     if (this.mode === undefined) {
@@ -99,7 +102,10 @@ class ClientLive<T> implements Live<T> {
   }
 
   onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
-    assertUsage(this.mode !== 'change', 'Use either `onChange()` or `onStale()` on a `Live`, not both.')
+    assertUsage(
+      this.mode !== 'change',
+      'Use either `onChange()` or `onStale()` on a `Live`, not both. See https://telefunc.com/live-methods#live-query',
+    )
     if (this.isClosed || opts?.signal?.aborted) return () => {}
     this.mode = 'stale'
     if (!this.hadStale) return this.staleCallbacks.add(callback, opts)

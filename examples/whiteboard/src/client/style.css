@@ -1,0 +1,115 @@
+:root {
+  --ring: light-dark(#6752c7, #b6a8ff);
+}
+.room-bar .room-title > button {
+  min-width: 0;
+  padding: 0 6px;
+  margin-left: -6px;
+  font: inherit;
+  letter-spacing: inherit;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & svg {
+    flex: none;
+    color: var(--quiet);
+  }
+}
+@media (min-width: 641px) {
+  #room-actions {
+    inset-inline: 48px auto;
+  }
+}
+body {
+  overscroll-behavior: none;
+}
+body:has(.drawing[aria-busy='true']) > .opening {
+  display: grid;
+}
+.drawing {
+  position: relative;
+  height: calc(100dvh - var(--bar));
+}
+#root .excalidraw {
+  --ui-font: var(--ui);
+  --color-primary: #6752c7;
+}
+#root .UserList,
+#root .UserList__wrapper,
+#root .UserList-Wrapper,
+#root .HintViewer,
+.excalidraw .HelpDialog .HelpDialog__header {
+  display: none;
+}
+
+/* Insert image and both crop shortcuts stay listed even with images disabled. */
+.HelpDialog__island--tools
+  .HelpDialog__shortcut:is(:nth-child(10), :nth-child(21), :nth-child(22)) {
+  display: none;
+}
+
+/* Excalidraw's library, and its tool for embedded websites, have no setting to turn them off */
+.sidebar-trigger__label-element,
+[data-testid='toolbar-frame'] + [data-testid='toolbar-embeddable'] {
+  display: none;
+}
+
+/* Excalidraw inverts this canvas in the dark theme, and people's bright cursors with it */
+#root .excalidraw.theme--dark {
+  --color-selection: #a8a5ff;
+}
+
+.excalidraw.theme--dark canvas.interactive {
+  filter: none;
+}
+
+#root .excalidraw .Toast {
+  bottom: 20px;
+}
+@media (max-width: 370px) {
+  .room-bar .people-button .room-face:nth-child(n + 2) {
+    display: none;
+  }
+}
+
+#root .follow-mode {
+  --color-primary-hover: var(--follow);
+  --color-primary-light: white;
+}
+.pointers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: var(--zIndex-svgLayer);
+  pointer-events: none;
+  & .selection {
+    position: absolute;
+    outline: 1.5px solid;
+    outline-offset: 4px;
+  }
+}
+.cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  &[data-down='true']::before {
+    content: '';
+    position: absolute;
+    inset: -12px auto auto -12px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid;
+  }
+  & span {
+    position: absolute;
+    top: 14px;
+    left: 10px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: white;
+    white-space: nowrap;
+    font: 600 12px / 1.4 var(--ui);
+  }
+}

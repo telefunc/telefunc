@@ -10,7 +10,7 @@ import { withContext } from 'telefunc/client'
 import { firstAnswer } from '../../live/firstAnswer.js'
 import type { Live } from '../../live/live.js'
 import { assertUsage } from '../../util/assert.js'
-import { isStatic, isWatched, pageOf, queryOf, refetchAfterHydration, WATCH_FN, type WatchFn } from './queries.js'
+import { isStatic, pageOf, queryOf, refetchAfterHydration, WATCH_FN, type WatchFn } from './queries.js'
 import { watcherOf, type Watcher } from './watcher.js'
 
 /**
@@ -18,15 +18,19 @@ import { watcherOf, type Watcher } from './watcher.js'
  * time the value changes on the server, while an observer shows it.
  *
  * ```ts
- * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: watch(onGetTodos, userId) })
+ * const { data: todos } = useQuery({ queryKey: ['todos', userId], queryFn: watch(onLoad) })
  * ```
  *
  * In an infinite query, the telefunction gets the page parameter last, and only the pages that changed are fetched
  * again:
  *
  * ```ts
- * useInfiniteQuery({ queryKey: ['todos', userId], queryFn: watch(onGetTodos, userId), initialPageParam: 0, getNextPageParam })
- * // onGetTodos(userId, pageParam)
+ * useInfiniteQuery({
+ *   queryKey: ['todos', userId],
+ *   queryFn: watch(onLoadPage), // onLoadPage(pageParam)
+ *   initialPageParam: 0,
+ *   getNextPageParam,
+ * })
  * ```
  *
  * It throws on a query with `staleTime: 'static'`, which TanStack Query never refetches. A query fetched without it
@@ -54,11 +58,6 @@ function watch<T>(telefunction: (...args: any[]) => Promise<Live<T>>, ...args: u
     const isBrowser = typeof window !== 'undefined'
     let watcher: Watcher | undefined
     if (isBrowser) watcher = watcherOf(context.client)
-    // TanStack Query refetches the query with its own `queryFn`, which must be a `watch()`.
-    assertUsage(
-      !query || isWatched(query),
-      "Pass `watch()` directly as `queryFn`, e.g. `queryFn: watch(onGetTodos, userId)`, not inside another `queryFn`. To transform the data, use TanStack Query's `select` option.",
-    )
     // A persister may call the queryFn of a fetch cancelled since.
     context.signal.throwIfAborted()
     const fetching = query && watcher?.start(query, context.signal)

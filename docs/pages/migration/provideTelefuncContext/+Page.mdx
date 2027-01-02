@@ -1,17 +1,19 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
-When using `provideTelefuncContext()`, you must now call your telefunction inside the `provideTelefuncContext()` callback:
+Call your telefunction inside the `provideTelefuncContext()` callback:
 
 ```ts
+// render.ts
 // Environment: server
 
-provideTelefuncContext(context) // [!code --]
-const { todoItems } = await onLoadTodoItems() // [!code --]
-// @docpress-replace todoItemsDedupe todoItems
-const { todoItemsDedupe } = await provideTelefuncContext(context, () => onLoadTodoItems()) // [!code ++]
-```
+import { provideTelefuncContext } from 'telefunc'
+import { onLoad } from './TodoList.telefunc'
 
-See: <Link href="/provideTelefuncContext" />
+provideTelefuncContext({ user }) // [!code --]
+const todos = await onLoad() // [!code --]
+// @docpress-replace todosDedupe todos
+const todosDedupe = await provideTelefuncContext({ user }, () => onLoad()) // [!code ++]
+```
 
 ## See also
 

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { createClient } from 'telefunc/client'
-import type { Status, Task, TaskEditInput, TaskInput } from './board'
+import { moveTo, type Place, type Task, type TaskEditInput, type TaskInput } from './board'
 import type { Telefunctions } from './worker'
 
 const api = createClient<Telefunctions>()
@@ -14,12 +14,6 @@ function newTaskId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function applyPending(base: Task[], ops: Array<(list: Task[]) => Task[]>): Task[] {
-  let next = base
-  for (const op of ops) next = op(next)
-  return next
-}
-
 function useBoard(boardId: string) {
   const queryKey = ['tasks', boardId]
   const queryClient = useQueryClient()
@@ -27,6 +21,7 @@ function useBoard(boardId: string) {
 
   const {
     data: confirmed,
+    dataUpdatedAt,
     isLoadingError,
     isRefetchError,
     refetch,
@@ -35,7 +30,12 @@ function useBoard(boardId: string) {
     queryFn: watch(api.getTasks, boardId),
   })
 
-  const tasks = useMemo(() => (confirmed ? applyPending(confirmed, pending) : []), [confirmed, pending])
+  const name = useQuery({ queryKey: ['name', boardId], queryFn: watch(api.getName, boardId) })
+
+  const tasks = useMemo(() => {
+    if (!confirmed) return []
+    return pending.reduce((list, change) => change(list), confirmed)
+  }, [confirmed, pending])
 
   // One write at a time, in the order they were made
   const { mutateAsync } = useMutation({
@@ -57,44 +57,46 @@ function useBoard(boardId: string) {
   }
 
   return {
+    name: name.data?.[0]?.name ?? 'Board',
+    rename: (name: string) => api.renameBoard({ id: boardId, name }),
+    tasksUpdatedAt: dataUpdatedAt,
     isLoaded: confirmed !== undefined,
     isLoadError: isLoadingError,
     isRefetchError,
-    retryLoad: () => void refetch(),
+    refetch,
     tasks,
     createTask(task: TaskInput) {
       const id = newTaskId()
       const now = Date.now()
+      const card = { ...task, id, boardId, code: 'SL-…', position: now, createdAt: now }
       return optimistic(
-        (list) =>
-          list.some((row) => row.id === id)
-            ? list
-            : [...list, { ...task, id, boardId, code: 'TF-…', position: now, createdAt: now }],
+        (list) => {
+          if (list.some((row) => row.id === id)) return list
+          return [...list, card]
+        },
         () => api.createTask({ boardId, id, task }),
       )
     },
     editTask: ({ id }: Task, task: TaskEditInput) =>
       optimistic(
-        (list) => list.map((t) => (t.id === id ? { ...t, ...task } : t)),
+        (list) =>
+          list.map((row) => {
+            if (row.id === id) return { ...row, ...task }
+            return row
+          }),
         () => api.editTask({ boardId, id, task }),
       ),
-    moveTask: ({ id }: Task, status: Status, position: number) =>
+    moveTask: (place: Place) =>
       optimistic(
-        (list) =>
-          list
-            .map((t) => (t.id === id ? { ...t, status, position } : t))
-            .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
-        () => api.moveTask({ boardId, id, status, position }),
+        (list) => moveTo(list, place),
+        () => api.moveTask({ boardId, ...place }),
       ),
     deleteTask: ({ id }: Task) =>
       optimistic(
         (list) => list.filter((t) => t.id !== id),
         () => api.deleteTask({ boardId, id }),
       ),
-    resetBoard: () =>
-      optimistic(
-        (list) => list,
-        () => api.resetBoard(boardId),
-      ),
+    restoreTask: ({ id }: Task) => mutateAsync(() => api.restoreTask({ boardId, id })),
+    resetBoard: () => mutateAsync(() => api.resetBoard(boardId)),
   }
 }

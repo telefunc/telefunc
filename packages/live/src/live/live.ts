@@ -14,12 +14,13 @@ const LIVE = Symbol.for('@telefunc/live/LiveCell')
  * `onChange()` callbacks after each refetch that succeeded.
  *
  * ```ts
- * export async function onGetTodos(userId: number) {
- *   return db.select().from(todos).where(eq(todos.userId, userId)).live() // Promise<Live<Todo[]>>
+ * export async function onLoad() {
+ *   const user = getSignedInUser()
+ *   return db.select().from(todos).where(eq(todos.userId, user.id)).live() // Promise<Live<Todo[]>>
  * }
  *
- * const todos = await onGetTodos(userId)
- * const rows = useSyncExternalStore(todos.onChange, () => todos.data)
+ * const list = await onLoad()
+ * const rows = useSyncExternalStore(list.onChange, () => list.data)
  * ```
  */
 type Live<T> = {

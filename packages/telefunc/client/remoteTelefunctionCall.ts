@@ -42,7 +42,7 @@ function assertStubCallable(): void {
   assertUsage(!(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope), WEB_WORKER_ERROR)
   assertUsage(
     false,
-    "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/transformer",
+    "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/why-telefunc#how-it-works",
   )
 }
 

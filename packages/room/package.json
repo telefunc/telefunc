@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/room",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Rooms for Telefunc: members, presence, meta, messages and media tracks, on one server or across many.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/room#readme",
   "repository": {

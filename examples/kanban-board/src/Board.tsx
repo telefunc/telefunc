@@ -1,90 +1,127 @@
 export { Board }
 
-import { DndContext, DragOverlay, useDroppable } from '@dnd-kit/core'
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { STATUSES, STATUS_LABELS, type Peer, type Status, type Task, type TaskInput } from './board'
-import { CodeDrawer } from './CodeDrawer'
-import { Avatars, RemoteCursors, useEditingByTask, useRoom, type Joined, type RoomStatus } from './Presence'
+import { DndContext, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/core'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  BOARD_FULL,
+  STATUSES,
+  STATUS_LABELS,
+  LIMITS,
+  moveTo,
+  type Drag,
+  type Peer,
+  type Status,
+  type Task,
+} from './board'
+import { Connection, RoomBar } from './RoomBar'
+import { newBoard } from './utils/openBoard'
+import { usePeople, RemoteCursors, useEditingByTask, useRoom, type Joined, type RoomStatus } from './Presence'
 import { TaskCard } from './TaskCard'
 import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
 import { cursorAt } from './utils/cursorAt'
-import { DROP_ANIMATION, useBoardDnd } from './utils/useBoardDnd'
+import { cardGap, dropAnimation, useBoardDnd } from './utils/useBoardDnd'
 import { useFlipCards } from './utils/useFlipCards'
+import { useOthersDrags } from './utils/useOthersDrags'
 
 type Filter = 'board' | Status
-type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
+type Editing = { status: Status; task?: Task }
+type Notice = { message: string; undo?: () => void }
 
-function Board({
-  boardId,
-  theme,
-  onToggleTheme,
-  onNewBoard,
-}: {
-  boardId: string
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  onNewBoard: () => void
-}) {
+const boardStyle: React.CSSProperties & { '--card-gap': string } = { '--card-gap': `${cardGap}px` }
+
+function Board({ boardId }: { boardId: string }) {
   const board = useBoard(boardId)
   const room = useRoom(boardId)
   const joined = room.joined
   const editingByTask = useEditingByTask(joined)
   const [filter, setFilter] = useState<Filter>('board')
   const [editing, setEditing] = useState<Editing>()
-  const [isCodeOpen, setIsCodeOpen] = useState(false)
-  const [notice, setNotice] = useState<string>()
+  const [notice, setNotice] = useState<Notice>()
   const area = useRef<HTMLDivElement>(null)
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
 
+  const grab = useRef({ x: 0.5, y: 0.5 })
+  const drags = useRef<Drag[]>([])
+  const othersDrags = useOthersDrags(joined, board.tasks, board.refetch)
+  const tasks = useMemo(() => [...othersDrags.values()].reduce(moveTo, board.tasks), [board.tasks, othersDrags])
   const dnd = useBoardDnd({
-    tasks: board.tasks,
-    onStart: (id) => {
+    tasks,
+    onHold: (place, byPointer) => {
+      if (!byPointer) return tell(place.id, place)
       const cursor = cursorAt(area.current, lastPointer.current)
-      joined?.me.updatePresence(cursor ? { cursor, draggingId: id } : { draggingId: id })
+      if (cursor) joined?.me.updatePresence({ cursor })
+      tell(place.id, { ...place, grab: grab.current })
     },
-    onMove: (task, status, position) => void runAction(() => board.moveTask(task, status, position)),
-    onFinish: () => joined?.me.updatePresence({ draggingId: undefined }),
+    onDrop: async (place) => {
+      tell(place.id, place)
+      await runAction(() => board.moveTask(place))
+      if (drags.current.includes(place)) tell(place.id)
+    },
+    onCancel: tell,
   })
 
-  const registerCard = useFlipCards(area, board.tasks, dnd.activeId, filter)
-  const columns = filter === 'board' ? STATUSES : [filter]
+  /** Shows the others where a card is that this page moves. Without a `drag`, it's where the database has it. */
+  function tell(id: string, drag?: Drag) {
+    drags.current = drags.current.filter((other) => other.id !== id)
+    if (drag) drags.current.push(drag)
+    joined?.me.updatePresence({ drags: drags.current })
+  }
+
+  const holdCard = useFlipCards(area, dnd.displayedTasks, filter)
+  let columns: readonly Status[] = STATUSES
+  let boardClass = 'board board--all'
+  if (filter !== 'board') {
+    columns = [filter]
+    boardClass = 'board board--single'
+  }
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
-  const editingTask = editing?.taskId
-    ? (board.tasks.find((t) => t.id === editing.taskId) ?? editing.fallbackTask)
-    : undefined
+  const original = editing?.task
+  const current = original && board.tasks.find((task) => task.id === original.id)
+  const editingTask = current ?? original
 
-  useEffect(() => {
-    if (!notice) return
-    const timer = setTimeout(() => setNotice(undefined), 4000)
-    return () => clearTimeout(timer)
-  }, [notice])
+  const closeNotice = useCallback(() => setNotice(undefined), [])
 
-  async function runAction(action: () => Promise<void>, successMessage?: string) {
+  async function runAction(action: () => Promise<void>, undo?: () => void) {
     try {
       await action()
-      if (successMessage) setNotice(successMessage)
     } catch (err) {
-      setNotice(errorMessage(err))
+      const notice: Notice = { message: errorMessage(err) }
+      if (notice.message === BOARD_FULL) notice.undo = undo
+      setNotice(notice)
     }
+  }
+
+  async function resetBoard() {
+    await board.resetBoard()
+    setNotice({ message: 'Board reset' })
+  }
+
+  async function deleteTask(task: Task) {
+    await board.deleteTask(task)
+    function undo() {
+      closeNotice()
+      void runAction(() => board.restoreTask(task), undo)
+    }
+    setNotice({ message: `${task.code} deleted`, undo })
   }
 
   return (
     <div className="app">
-      <Header
+      <BoardHeader
         joined={joined}
-        roomStatus={room.status}
-        onRetryRoom={room.retry}
-        isBoardLoaded={board.isLoaded}
-        isBoardLoadError={board.isLoadError || board.isRefetchError}
-        onRetryBoard={board.retryLoad}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        onNewBoard={onNewBoard}
-        onOpenCode={() => setIsCodeOpen(true)}
-        onReset={() => void runAction(board.resetBoard, 'Demo tasks restored.')}
+        name={board.name}
+        onRename={(name) => void runAction(() => board.rename(name))}
+        onReset={() => void runAction(resetBoard)}
+        status={
+          <LiveStatus
+            joined={joined}
+            roomStatus={room.status}
+            onRetryRoom={room.retry}
+            isBoardLoadError={board.isRefetchError}
+            onRetryBoard={() => void board.refetch()}
+          />
+        }
       />
       <nav className="view-bar" aria-label="Columns">
         <div className="tabs" role="tablist">
@@ -97,92 +134,124 @@ function Board({
               className="tab"
               onClick={() => setFilter(value)}
             >
-              {value === 'board' ? 'Board' : STATUS_LABELS[value]}
+              {value === 'board' && 'All'}
+              {value !== 'board' && STATUS_LABELS[value]}
             </button>
           ))}
         </div>
-        <div className="view-bar__end">
-          <span className="issue-count">{board.isLoaded ? `${shownCount} issues` : '\u00a0'}</span>
-          <button
-            type="button"
-            className="button button--primary"
-            onClick={() => setEditing({ taskId: undefined, status: filter === 'board' ? 'backlog' : filter })}
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
-              <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            </svg>
-            New task
-          </button>
-        </div>
-      </nav>
-      <main className="main">
-        <div
-          className="board-scroll"
-          onPointerMove={(event) => {
-            lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
-            const cursor = cursorAt(area.current, event)
-            if (cursor) joined?.me.updatePresence({ cursor })
-          }}
-          onPointerLeave={() => {
-            if (!dnd.activeId) joined?.me.updatePresence({ cursor: undefined, draggingId: undefined })
-          }}
+        <span className="task-count">
+          {board.isLoaded && `${shownCount} task`}
+          {board.isLoaded && shownCount !== 1 && 's'}
+        </span>
+        <button
+          type="button"
+          aria-label="New task"
+          className="button button--primary"
+          onClick={() => setEditing({ status: columns[0] })}
         >
-          <DndContext {...dnd.dndProps}>
-            {board.isLoadError ? (
-              <div className="board-error" role="alert">
-                <span>Couldn't load the board. Check your connection and try again.</span>
-                <button type="button" className="button button--subtle" onClick={board.retryLoad}>
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <div ref={area} className={`board board--${columns.length === 1 ? 'single' : 'all'}`}>
-                {columns.map((status) => (
-                  <Column
-                    key={status}
-                    status={status}
-                    tasks={dnd.displayedTasks.filter((task) => task.status === status)}
-                    isLoaded={board.isLoaded}
-                    isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
-                    onNewTask={() => setEditing({ taskId: undefined, status })}
-                    onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
-                    onDelete={(task) => void runAction(() => board.deleteTask(task))}
-                    editingByTask={editingByTask}
-                    registerCard={registerCard}
-                  />
-                ))}
-                {joined && <RemoteCursors joined={joined} tasks={board.tasks} columns={columns} />}
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          New task
+        </button>
+      </nav>
+      <main
+        className="board-scroll"
+        onPointerDown={(event) => {
+          if (event.target instanceof Element) {
+            const card = event.target.closest('article')?.getBoundingClientRect()
+            if (card)
+              grab.current = {
+                x: (event.clientX - card.left) / card.width,
+                y: (event.clientY - card.top) / card.height,
+              }
+          }
+          lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
+        }}
+        onPointerMove={(event) => {
+          lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
+          const cursor = cursorAt(area.current, event)
+          if (cursor) joined?.me.updatePresence({ cursor })
+        }}
+        onPointerLeave={() => {
+          if (dnd.activeTask === undefined) joined?.me.updatePresence({ cursor: undefined })
+        }}
+      >
+        <DndContext {...dnd.dndProps} autoScroll={{ interval: 16 }}>
+          {board.isLoadError && (
+            <div className="board-error" role="alert">
+              <span>Couldn't load the board. Check your connection and try again.</span>
+              <button type="button" className="button button--subtle" onClick={() => void board.refetch()}>
+                Retry
+              </button>
+            </div>
+          )}
+          {board.isLoadError === false && (
+            <div ref={area} className={boardClass} style={boardStyle}>
+              {columns.map((status) => (
+                <Column
+                  key={status}
+                  status={status}
+                  tasks={dnd.displayedTasks.filter((task) => task.status === status)}
+                  isLoaded={board.isLoaded}
+                  isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
+                  onNewTask={() => setEditing({ status })}
+                  onEdit={(task) => setEditing({ task, status: task.status })}
+                  editingByTask={editingByTask}
+                  othersDrags={othersDrags}
+                />
+              ))}
+              {joined && <RemoteCursors joined={joined} columns={columns} holdCard={holdCard} />}
+            </div>
+          )}
+          <DragOverlay dropAnimation={dropAnimation()}>
+            {dnd.activeTask && (
+              <div className="card card--ghost">
+                <TaskCard task={dnd.activeTask} editors={editingByTask.get(dnd.activeTask.id)} />
               </div>
             )}
-            <DragOverlay dropAnimation={DROP_ANIMATION}>
-              {dnd.activeTask ? (
-                <div className="card card--ghost">
-                  <TaskCard task={dnd.activeTask} />
-                </div>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
-        </div>
+          </DragOverlay>
+        </DndContext>
       </main>
 
       {editing && (
         <TaskModal
           task={editingTask}
+          listedAt={current && board.tasksUpdatedAt}
           status={editing.status}
           joined={joined}
           editors={editingTask && editingByTask.get(editingTask.id)}
-          onSave={(input) => (editingTask ? board.editTask(editingTask, input) : board.createTask(input as TaskInput))}
-          onDelete={editingTask && (() => board.deleteTask(editingTask))}
-          onDismissedError={setNotice}
-          // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
-          onClose={() => setEditing((current) => (current === editing ? undefined : current))}
+          onCreate={board.createTask}
+          onEdit={board.editTask}
+          onDelete={deleteTask}
+          onDismissedError={(message) => setNotice({ message })}
+          // A save can finish after the user opens another task.
+          onClose={() =>
+            setEditing((open) => {
+              if (open === editing) return undefined
+              return open
+            })
+          }
         />
       )}
-      {isCodeOpen && <CodeDrawer onClose={() => setIsCodeOpen(false)} />}
-      {notice && (
-        <div className="toast" role="status">
-          {notice}
-        </div>
+      {notice && <Toast notice={notice} onClose={closeNotice} />}
+    </div>
+  )
+}
+
+function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  const { message, undo } = notice
+  useEffect(() => {
+    const timer = setTimeout(onClose, 6000)
+    return () => clearTimeout(timer)
+  }, [notice, onClose])
+  return (
+    <div className="toast" role="status">
+      {message}
+      {undo && (
+        <button type="button" onClick={undo}>
+          Undo
+        </button>
       )}
     </div>
   )
@@ -195,9 +264,8 @@ function Column({
   isEmptyBoard,
   onNewTask,
   onEdit,
-  onDelete,
   editingByTask,
-  registerCard,
+  othersDrags,
 }: {
   status: Status
   tasks: Task[]
@@ -205,22 +273,18 @@ function Column({
   isEmptyBoard: boolean
   onNewTask: () => void
   onEdit: (task: Task) => void
-  onDelete: (task: Task) => void
   editingByTask: ReadonlyMap<string, Peer[]>
-  registerCard: (id: string, el: HTMLElement | null) => void
+  othersDrags: ReadonlyMap<string, Drag>
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: status })
+  const { setNodeRef } = useDroppable({ id: status })
+  let count = '\u00a0'
+  if (isLoaded) count = String(tasks.length)
   return (
-    <section
-      ref={setNodeRef}
-      className={`column${isOver ? ' column--over' : ''}`}
-      data-status={status}
-      aria-label={STATUS_LABELS[status]}
-    >
+    <section ref={setNodeRef} className="column" data-status={status} aria-label={STATUS_LABELS[status]}>
       <header className="column__header">
         <span className={`status-dot status-dot--${status}`} />
         {STATUS_LABELS[status]}
-        <span className="column__count">{isLoaded ? tasks.length : '\u00a0'}</span>
+        <span className="column__count">{count}</span>
         <button
           type="button"
           className="icon-button column__add"
@@ -232,234 +296,152 @@ function Column({
           </svg>
         </button>
       </header>
-      <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-        <div className="column__cards">
-          {!isLoaded
-            ? Array.from({ length: 4 }, (_, i) => (
-                <div key={i} className="card card--skeleton" aria-hidden>
-                  <div className="skeleton skeleton--code" />
-                  <div className="skeleton skeleton--title" />
-                  <div className="skeleton skeleton--desc" />
-                </div>
-              ))
-            : tasks.map((task) => (
-                <SortableCard
-                  key={task.id}
-                  task={task}
-                  editors={editingByTask.get(task.id)}
-                  onEdit={() => onEdit(task)}
-                  onDelete={() => onDelete(task)}
-                  registerCard={registerCard}
-                />
-              ))}
-          {isEmptyBoard && <p className="empty">This board is empty. Add a task, or press Reset for the demo tasks.</p>}
-        </div>
-      </SortableContext>
+      <div className="column__cards">
+        {!isLoaded &&
+          Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="card card--skeleton" aria-hidden>
+              <div className="skeleton skeleton--code" />
+              <div className="skeleton skeleton--title" />
+              <div className="skeleton skeleton--desc" />
+            </div>
+          ))}
+        {isLoaded &&
+          tasks.map((task) => (
+            <BoardCard
+              key={task.id}
+              task={task}
+              editors={editingByTask.get(task.id)}
+              isHeld={othersDrags.get(task.id)?.grab !== undefined}
+              onEdit={onEdit}
+            />
+          ))}
+        {isEmptyBoard && <p className="empty">Add your first task with the + above.</p>}
+      </div>
     </section>
   )
 }
 
-function SortableCard({
+/** A card in its slot, which stays in the list while the card is in someone's hand. */
+function BoardCard({
   task,
   editors,
+  isHeld,
   onEdit,
-  onDelete,
-  registerCard,
 }: {
   task: Task
   editors: readonly Peer[] | undefined
-  onEdit: () => void
-  onDelete: () => void
-  registerCard: (id: string, el: HTMLElement | null) => void
+  /** In someone else's hand. */
+  isHeld: boolean
+  onEdit: (task: Task) => void
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id })
-  const combinedRef = useCallback(
-    (el: HTMLElement | null) => {
-      setNodeRef(el)
-      registerCard(task.id, el)
-    },
-    [setNodeRef, registerCard, task.id],
-  )
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id })
+  let className = 'card'
+  if (isHeld) className = 'card card--held'
+  if (isDragging) className = 'card card--away'
   return (
-    <article
-      ref={combinedRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`card${isDragging ? ' card--slot' : ''}`}
-      aria-label={`${task.code}: ${task.title}`}
-      onClick={onEdit}
-      {...attributes}
-      {...listeners}
-    >
-      <TaskCard task={task} editors={editors} onEdit={onEdit} onDelete={onDelete} />
-    </article>
+    <div ref={setNodeRef} className="slot" data-task={task.id}>
+      <article
+        className={className}
+        aria-label={`${task.code}: ${task.title}`}
+        onClick={() => onEdit(task)}
+        {...attributes}
+        {...listeners}
+        onKeyDown={(event) => {
+          listeners?.onKeyDown(event)
+          if (event.key !== 'Enter' || event.target !== event.currentTarget || isDragging) return
+          event.preventDefault()
+          onEdit(task)
+        }}
+      >
+        <TaskCard task={task} editors={editors} />
+      </article>
+    </div>
   )
 }
 
-function Header({
-  joined,
-  roomStatus,
-  onRetryRoom,
-  isBoardLoaded,
-  isBoardLoadError,
-  onRetryBoard,
-  theme,
-  onToggleTheme,
-  onNewBoard,
-  onOpenCode,
-  onReset,
-}: {
-  joined: Joined | undefined
-  roomStatus: RoomStatus
-  onRetryRoom: () => void
-  isBoardLoaded: boolean
-  isBoardLoadError: boolean
-  onRetryBoard: () => void
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  onNewBoard: () => void
-  onOpenCode: () => void
+type TitleProps = {
+  name: string
+  onRename: (name: string) => void
   onReset: () => void
-}) {
-  const [copied, setCopied] = useState(false)
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(location.href)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      prompt('Copy this link:', location.href)
-    }
-  }
+}
+
+function BoardHeader({ joined, status, ...props }: TitleProps & { joined?: Joined; status: ReactNode }) {
+  const title = <BoardTitle {...props} />
+  const link = new URL(location.href)
+  link.searchParams.delete('theme')
   return (
-    <header className="header">
-      <div className="header__group">
-        <img src="/telefunc.svg" width="22" height="22" alt="" className="brand-logo" />
-        <span className="brand">Telefunc</span>
-        <span className="separator" aria-hidden>
-          /
-        </span>
-        <button type="button" className="button button--subtle" onClick={copyLink}>
-          {copied ? 'Copied' : 'Share link'}
-        </button>
-        <button type="button" className="button button--ghost" onClick={onNewBoard}>
-          New board
-        </button>
-      </div>
-      <div className="header__group header__group--end">
-        <div className="presence">
-          <LiveStatus
-            joined={joined}
-            roomStatus={roomStatus}
-            isBoardLoaded={isBoardLoaded}
-            isBoardLoadError={isBoardLoadError}
-            onRetryRoom={onRetryRoom}
-            onRetryBoard={onRetryBoard}
-          />
-          {joined ? (
-            <Avatars joined={joined} />
-          ) : roomStatus !== 'error' ? (
-            <span className="avatar avatar--placeholder" aria-hidden />
-          ) : null}
-        </div>
-        <span className="divider" aria-hidden />
-        <button type="button" className="button button--subtle" onClick={onOpenCode}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-            <path
-              d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Code
-        </button>
-        <button type="button" className="button button--subtle" onClick={onReset}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-            <path
-              d="M3 8a5 5 0 1 0 1.4-3.5L3 6M3 3v3h3"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Reset
-        </button>
+    <RoomBar
+      title={title}
+      status={status}
+      people={usePeople(joined)}
+      link={link.href}
+      access="Anyone with the link can edit this board."
+    />
+  )
+}
+
+function BoardTitle({ name, onRename, onReset }: TitleProps) {
+  const [editing, setEditing] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
+  if (editing)
+    return (
+      <input
+        autoFocus
+        aria-label="Board name"
+        defaultValue={name}
+        maxLength={LIMITS.name}
+        onFocus={(event) => event.target.select()}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.currentTarget.value = name
+          if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+        }}
+        onBlur={(event) => {
+          const value = event.target.value.trim()
+          if (value && value !== name) onRename(value)
+          setEditing(false)
+        }}
+      />
+    )
+  return (
+    <>
+      <button className="board-title" popoverTarget="board-menu">
+        <span>{name}</span>
+        <svg viewBox="0 0 24 24" aria-hidden>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div id="board-menu" className="room-menu" ref={menu} popover="auto" onClick={() => menu.current?.hidePopover()}>
+        <button onClick={() => setEditing(true)}>Rename board</button>
+        <button onClick={newBoard}>New board</button>
         <button
-          type="button"
-          className="icon-button icon-button--bordered"
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          onClick={onToggleTheme}
+          onClick={() => {
+            if (confirm('Replace all tasks on this board with the original tasks?')) onReset()
+          }}
         >
-          {theme === 'dark' ? (
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-              <circle cx="8" cy="8" r="3" fill="currentColor" />
-              <path
-                d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
-          ) : (
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-              <path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z" fill="currentColor" />
-            </svg>
-          )}
+          Reset board
         </button>
       </div>
-    </header>
+    </>
   )
 }
 
 function LiveStatus({
   joined,
   roomStatus,
-  isBoardLoaded,
   isBoardLoadError,
   onRetryRoom,
   onRetryBoard,
 }: {
   joined: Joined | undefined
   roomStatus: RoomStatus
-  isBoardLoaded: boolean
   isBoardLoadError: boolean
   onRetryRoom: () => void
   onRetryBoard: () => void
 }) {
   const subscribe = useCallback((onChange: () => void) => joined?.me.onChange(onChange) ?? (() => {}), [joined])
   const isConnected = useSyncExternalStore(subscribe, () => joined?.me.isConnected ?? false)
-  const hadConnection = useRef(false)
-  if (isBoardLoaded && roomStatus === 'connected' && isConnected) hadConnection.current = true
-
-  if (roomStatus === 'error') {
-    return (
-      <>
-        <span className="live live--error">Disconnected</span>
-        <button type="button" className="button button--subtle live__retry" onClick={onRetryRoom}>
-          Retry
-        </button>
-      </>
-    )
-  }
-
-  if (isBoardLoadError) {
-    return (
-      <>
-        <span className="live live--error">{isBoardLoaded ? 'Refresh failed' : 'Load failed'}</span>
-        <button type="button" className="button button--subtle live__retry" onClick={onRetryBoard}>
-          Retry
-        </button>
-      </>
-    )
-  }
-
-  const isLive = isBoardLoaded && roomStatus === 'connected' && isConnected
-  const isOffline = hadConnection.current && !isConnected
-  return (
-    <span className={`live${isLive ? ' live--on' : isOffline ? ' live--off' : ''}`}>
-      {isLive ? 'Live' : isOffline ? 'Offline' : 'Connecting'}
-    </span>
-  )
+  if (roomStatus === 'error') return <Connection message="Connection lost" retry={onRetryRoom} />
+  if (isBoardLoadError) return <Connection message="Refresh failed" retry={onRetryBoard} />
+  if (roomStatus === 'reconnecting' || (joined && isConnected === false)) return <Connection />
+  return null
 }

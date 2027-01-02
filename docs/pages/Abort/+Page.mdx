@@ -1,18 +1,54 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Use `throw Abort()` to implement permissions and other guards, see <Link href="/permissions" />.
+Refuse a call when someone may not do what they ask for:
 
-> `Abort` is Telefunc's way of identifying expected errors, and passing error data to the client. Other errors (e.g., `throw new Error()`) are treated as unexpected (bugs), see <Link href="/abort-vs-error" />.
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
 
-Throwing `Abort(reason)` in a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link> closes everything the telefunction returned to that page.
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-You can also call `throw Abort(someValue)` for implementing `getContext()` wrappers, see <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+export async function onDeleteTodo(id: number) {
+  const user = getSignedInUser()
+  const todo = await db.todos.get(id)
+  if (todo?.userId !== user.id) throw Abort()
+  await db.todos.delete(id)
+  return db.todos.list({ userId: user.id })
+}
+```
 
-To abort a call after the telefunction returned, use <Link href="/getContext#abort-and-close">`getContext().abort(value)`</Link>.
+The response has the status code `403`. Telefunc treats it as expected, and keeps it out of your log and <Link href="/onBug">`onBug()`</Link>.
+
+For something the user can fix, such as "This name is taken", <Link href="/validation#your-own-rules">return it</Link>.
+
+## Pass a value
+
+`throw Abort(value)` sends `value` to the browser as `err.abortValue`. The <Link href="/onAbort">`onAbort()`</Link> hook receives the error.
+
+## Close what a page has open{#close-everything}
+
+An `Abort` thrown in a returned function, channel listener, stream, <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link> rule or <Link href="/yjs#control-who-can-edit">`Doc.allow()`</Link> rule closes everything the call returned to that page.
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+// In onJoinChat(), with the user from getSignedInUser()
+Room.allow(room, {
+  /* ... */
+  publish: () => {
+    if (bannedUsers.has(user.id)) throw Abort('banned')
+    return true
+  },
+})
+```
+
+On the page, the `room.onClose()` and `me.onLeave()` callbacks receive the `Abort`. So do the `onClose()` callbacks for channels and documents. Everyone else stays connected.
 
 ## See also
 
- - <Link href="/permissions" />
- - <Link href="/onAbort" />
+- <Link href="/getContext#abort">`getContext().abort(value)`</Link>
+- <Link href="/permissions" />

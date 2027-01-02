@@ -1,4 +1,64 @@
-import { RepoLink } from '@brillout/docpress'
+import { Link, RepoLink } from '@gemstack/docpress'
+import NodeServer from '../start/object/NodeServer.mdx'
 
-Example of using Telefunc with [React Native](https://reactnative.dev):
- - <RepoLink path="/examples/react-native" />
+Call your server from a React Native app with <Link href="/createClient">`createClient()`</Link>.
+
+## 1. Create an app
+
+```shell
+npx create-expo-app@latest my-app --template blank-typescript
+cd my-app
+npm install telefunc
+```
+
+## 2. Write your functions
+
+```ts ts-only
+// server/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+
+export const telefunctions = {
+  onGreet: shield(shield.type.string, async (name) => `Welcome ${name}`),
+}
+export type Telefunctions = typeof telefunctions
+```
+
+Serve them with Node.js and Hono.
+
+<NodeServer />
+
+## 3. Call them from your app
+
+Connect your phone and computer to the same network:
+
+```tsx ts-only
+// App.tsx
+// Environment: client
+
+import { Alert, Button } from 'react-native'
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from './server/telefunctions'
+
+// Replace 192.168.1.20 with your computer's address
+const api = createClient<Telefunctions>({
+  url: 'http://192.168.1.20:3000/_telefunc',
+})
+
+export default function App() {
+  async function greet() {
+    Alert.alert(await api.onGreet('Eva')) // Welcome Eva
+  }
+
+  return <Button title="Say hello" onPress={greet} />
+}
+```
+
+In a second terminal, start Expo and scan the QR code with Expo Go:
+
+```shell
+npx expo start
+```
+
+> See <RepoLink path="/examples/react-native" /> for a complete app, or <Link href="/start/object#guides">follow the other guides</Link>.

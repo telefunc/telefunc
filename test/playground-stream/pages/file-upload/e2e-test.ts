@@ -208,7 +208,8 @@ function testFileUpload(lane: LaneView) {
         if (lane.runtime !== 'bun') expect(result.maxChunkKB).lessThan(128)
         // RSS growth during the 3 s sleep must be well below the 100 MB file size.
         // If the client blasted everything into server buffers, RSS would spike here.
-        expect(result.rssGrowthMB).lessThan(5)
+        // The dev server's own memory can grow by a few MB meanwhile.
+        expect(result.rssGrowthMB).lessThan(20)
       },
       { timeout: 60_000 },
     )

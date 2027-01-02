@@ -20,8 +20,7 @@ import { Writes } from './writes.js'
 
 type LiveOptions = {
   /** Carries changes to the other servers.
-   *  @default Broadcast's transport: `config.broadcast.transport`, else Redis once installed, Cloudflare's on Workers,
-   *  or this process */
+   *  @default Broadcast's transport. See https://telefunc.com/broadcast-config */
   transport?: BroadcastTransport
   /** The name the database's changes go to the other servers under. Set it when several databases with the same
    *  tables share one transport, for example a D1 database per tenant, and give it the same on every server that uses

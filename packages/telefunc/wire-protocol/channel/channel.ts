@@ -65,7 +65,7 @@ type BroadcastPublishOptions = {
    * `ChannelOverflowError` if even the newest message cannot fit. A message without it
    * reaches every client, after the lossy ones published on the key before it.
    *
-   * https://telefunc.com/channel#lossy-broadcast
+   * https://telefunc.com/broadcast#lossy-broadcast
    *
    * @default false
    */
@@ -231,17 +231,17 @@ type BroadcastListeners<T> = { [K in keyof BroadcastListenerByKind<T>]: Listener
  *  listener is in effect, at once for `listen()`, or once you remove it while its channel
  *  is open, and rejects where its channel closes before the subscription takes effect.
  *
- *  https://telefunc.com/channel#broadcastchannel-methods */
+ *  https://telefunc.com/broadcast-methods */
 type Unsubscribe = (() => void) & { readonly opened: Promise<void> }
 type ChannelCloseOptions = {
   timeout?: number
 }
 /** A graceful close resolves with `null`. All other closes resolve with their error.
- * https://telefunc.com/channel#errors
+ * https://telefunc.com/errors#channels
  */
 type ChannelCloseResult = Error | null
 /** Called once with `null` during a graceful close or with the error that ended the channel. Await `closed` for the final result.
- * https://telefunc.com/channel#channel-methods
+ * https://telefunc.com/channel-methods
  */
 type ChannelCloseCallback = (err: Error | null) => void | Promise<void>
 
@@ -254,7 +254,7 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   readonly isConnected: boolean
   readonly opened: Promise<void>
   /** Resolves with `null` after a graceful close or with the error that ended the channel.
-   * https://telefunc.com/channel#errors
+   * https://telefunc.com/errors#channels
    */
   readonly closed: Promise<ChannelCloseResult>
   messages(options?: { signal?: AbortSignal }): AsyncIterableIterator<
@@ -268,23 +268,23 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   /** Per-send ack opt-out — always returns `Promise<void>`. */
   send(data: ChannelData<TOut>, opts: { ack: false }): Promise<void>
   /** A receiver that falls behind skips to the newest message. This send can reject with `ChannelOverflowError` and cannot request an acknowledgement.
-   * https://telefunc.com/channel#channel-methods
+   * https://telefunc.com/channel-methods
    */
   send(data: ChannelData<TOut>, opts: { lossy: true; ack?: false }): Promise<void>
   sendBinary(data: Uint8Array): Promise<void>
   sendBinary(data: Uint8Array, opts: { ack: true }): Promise<unknown>
   sendBinary(data: Uint8Array, opts: { ack: false }): Promise<void>
   /** A receiver that falls behind skips to the newest binary message. This send can reject with `ChannelOverflowError` and cannot request an acknowledgement.
-   * https://telefunc.com/channel#channel-methods
+   * https://telefunc.com/channel-methods
    */
   sendBinary(data: Uint8Array, opts: { lossy: true; ack?: false }): Promise<void>
   /** Listens for messages and optionally returns an acknowledgement to the sender. The returned function removes the listener.
-   * https://telefunc.com/channel#channel-methods
+   * https://telefunc.com/channel-methods
    */
   listen(callback: ChannelListener<TIn>, options?: { signal?: AbortSignal }): Unsubscribe
   listenBinary(callback: ChannelBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe
   /** Registers a close callback and returns a function that removes it. A graceful close waits for the callback's promise within its timeout.
-   * https://telefunc.com/channel#channel-methods
+   * https://telefunc.com/channel-methods
    */
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   /** Called when the channel opens. Returns a function that removes the callback. */
@@ -295,7 +295,7 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   /** The other side is back, and what waited is sent. Returns a function that removes the callback. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** `isConnected` or `isClosed` changed. Returns a function that removes the callback.
-   * https://telefunc.com/channel#reconnection
+   * https://telefunc.com/delivery#reconnection
    */
   onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Closes gracefully, within `timeout` (5 s by default), and resolves with how the channel ended, as `closed` does. */

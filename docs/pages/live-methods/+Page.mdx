@@ -1,0 +1,69 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+A telefunction returns a <Link href="/live">live query</Link> on its own. To combine several, use <Link href="#derived">`derived()`</Link>.
+
+## Live query
+
+What the page gets from `const todos = await onLoad()`, here a `Live<Todo[]>`:
+
+```ts ts-only
+// From '@telefunc/live'
+
+type Live<T> = {
+  readonly data: T
+  readonly isConnected: boolean
+  readonly isClosed: boolean
+  readonly closed: Promise<Error | null>
+  onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onDisconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onReconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onClose(
+    callback: (err: Error | null) => void,
+    opts?: { signal?: AbortSignal },
+  ): () => void
+  close(): Promise<Error | null>
+}
+```
+
+Each `on…()` returns a function that removes the callback.
+
+| Method | What it does |
+|---|---|
+| `todos.data` | The latest result |
+| `todos.onChange(cb)` | Refetches automatically. Calls `cb()` after each update and when `isConnected` or `isClosed` changes |
+| `todos.onStale(cb)` | Calls you once when the result may be out of date, to refetch it yourself. Use it in place of `onChange()` |
+| `todos.onClose(cb)` | Tells you why the query ended: `cb(err)`, with `null` after `close()` |
+| `todos.onDisconnect(cb)` / `todos.onReconnect(cb)` | The page lost its connection or got it back |
+| `todos.isConnected` | `false` while reconnecting or once closed |
+| `todos.isClosed` | `true` once the query ended |
+| `todos.close()` / `todos.closed` | Stops listening / a promise of why it ended, `null` after `close()` |
+
+## `watch()`
+
+A query function for <Link href="/tanstack-query#live">TanStack Query</Link>, from `@telefunc/live/tanstack-query`: `watch(onLoad, ...args)`.
+
+## `derived()`{#derived}
+
+<Link href="/live#derived-values">Combines live queries</Link>, from `@telefunc/live`: `derived(() => value)`.
+
+## Databases
+
+| Function | Import from |
+|---|---|
+| `livePrisma(client, pool)` | `@telefunc/live/prisma/postgres` |
+| `livePrisma(client, path)` | `@telefunc/live/prisma/sqlite` |
+| `liveDrizzle(db)` | `@telefunc/live/drizzle/postgres` or `@telefunc/live/drizzle/sqlite` |
+| `liveKysely(db, pool)` | `@telefunc/live/kysely/postgres` |
+| `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
+
+Each adds `.live()` to your reads, raw SQL included.
+
+All take an optional last argument `{ name?, transport? }`. Use distinct names for databases that share table names. The default transport is <Link href="/broadcast-config">Broadcast's</Link>.
+
+## See also
+
+- <Link href="/live" />
+- <Link href="/errors" />

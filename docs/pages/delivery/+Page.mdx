@@ -1,0 +1,73 @@
+import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
+
+What you can rely on when you send a message, on a <Link href="/channel">channel</Link>, a <Link href="/broadcast">broadcast</Link> or a <Link href="/room">room</Link>:
+
+<Checks>
+
+- **A page catches up** — after a short break in the connection, it gets what it missed.
+- **Reconnecting repeats nothing** — the page skips what it already had.
+- **In order** — everyone sees the messages of a broadcast or a room in the same order. On a track, that's true for each sender.
+
+</Checks>
+
+<Link href="/yjs#reconnect">Documents</Link> and <Link href="/live">live queries</Link> catch up when they reconnect or reopen.
+
+## A page goes offline{#reconnection}
+
+It reconnects by itself and gets what it missed.
+
+> After a minute offline, its channels close with an <Link href="/errors#channels">error</Link>. Call the telefunction again to open new ones.
+
+## Your server restarts
+
+Live queries come back by themselves. For channels, rooms and documents, call your telefunction again. Postgres, Redis and Cloudflare keep the room for you.
+
+## Postgres or Redis restarts
+
+Rooms and broadcasts wait for it, and catch up when it's back. You can <Link href="/broadcast-config">set how long they wait</Link>.
+
+> When Redis or Postgres crashes and a replica takes over, the messages of the last moment can be missing. Save what has to stay in your database, as with <Link href="/room#keep-the-chat-history">a chat's history</Link>.
+
+## Did it arrive?
+
+```ts
+// Environment: client
+
+// Telefunc has the message
+await me.publish({ text: 'Hello!' })
+// The other side has it, and answered
+const answer = await channel.send(move, { ack: true })
+```
+
+If Postgres, Redis or Cloudflare doesn't confirm a message, your server gets a <Link href="/errors#backenderror">`BackendError`</Link>:
+
+```ts
+// Export.ts
+// Environment: server
+
+import { BackendError, Broadcast } from 'telefunc'
+
+try {
+  await Broadcast.publish(`notices:${userId}`, 'Your export is ready.')
+} catch (err) {
+  if (!(err instanceof BackendError)) throw err
+  logger.error(err.code, err.message)
+}
+```
+
+> A message can arrive even if its confirmation gets lost. For something that must count once, such as an order, give it an ID. Use the same ID when you send it again, and let your server skip the IDs it has.
+
+## Someone joins later
+
+They get what you send from then on. For the last message, publish it with <Link href="/room#tracks">`retain: true`</Link>. For everything that came before, return <Link href="/room#keep-the-chat-history">a room with its history</Link>, or a <Link href="/live">live query</Link>.
+
+## Lossy messages
+
+With `lossy: true`, whoever falls behind skips to the newest message. Send the final value without it, and everyone gets it.
+
+## See also
+
+- <Link href="/errors" />
+- <Link href="/channel-config" />
+- <Link href="/broadcast-config" />

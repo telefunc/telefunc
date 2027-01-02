@@ -1,139 +1,73 @@
-import { Link, Warning } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
-**Environment**: client & server.
+**Environment**: client.
 
-Manually close <Link href="/stream">Telefunc streams</Link>.
+Close what a telefunction returned, or cancel a call.
 
-> The `close()` function is one of several ways to manually close streams — see all methods at <Link href="#how-to-close" />.
+## When to close{#when-to-close}
 
-> You usually don't need to manually close streams yourself — see: <Link href="#when-to-close" />.
+What a telefunction returns closes by itself when your page stops using it, so you usually don't need to close anything.
 
-> For listening to streams closing, see: <Link href="/onClose" />.
+> **How does it work?** When your page drops its last reference to a stream, such as a function you returned, the browser's garbage collector clears it. A few seconds later, the stream is closed on your server too.
 
+While your page listens to a stream, it stays open. Close it when your component goes away, as shown below.
 
-## When to close
+## `close()`{#how-to-close}
 
-A stream automatically closes itself when the client stops using it. While you listen to its messages or values, it stays open.
+Lets pending messages arrive, and then closes. Pass the call, its result, or one value from it. For a pending call, `close()` waits for the answer and then closes it.
 
-> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it and doesn't listen to its messages or values), the browser's garbage collector clears the stream object and the stream automatically closes itself.
-
-You therefore usually don't have to manually close streams yourself.
-
-> That said, there is a short delay (typically a few seconds) between when the client stops using the stream and when the stream is closed. (The garbage collector doesn't always immediately clear unused objects.)
-
-If a component listens to a stream, close the stream when the component unmounts:
-
-```tsx
-// Chat.tsx
-// Environment: client
-
-import { useEffect, useState } from 'react'
-import { close } from 'telefunc/client'
-import { onChat } from './Chat.telefunc'
-
-function Chat() {
-  const [messages, setMessages] = useState<string[]>([])
-
-  useEffect(() => {
-    const open = onChat() // Promise<{ channel }>
-    open.then(({ channel }) => {
-      channel.listen((msg) => setMessages((prev) => [...prev, msg]))
-    })
-    return () => {
-      close(open)
-    }
-  }, [])
-
-  return <ul>{messages.map((m, i) => <li key={i}>{m}</li>)}</ul>
-}
-```
-
-```tsx
-// Clock.tsx
-// Environment: client
-
-import { useEffect, useState } from 'react'
-import { onClock } from './Clock.telefunc'
-
-function Clock() {
-  const [n, setN] = useState(0)
-
-  useEffect(() => {
-    const clock = onClock() // long-lived AsyncGenerator
-    ;(async () => {
-      for await (const tick of clock) setN(tick)
-    })()
-    return () => {
-      clock.return() // a running loop won't stop on its own
-    }
-  }, [])
-
-  return <p>{n}</p>
-}
-```
-
-## How to close
-
-On the server, use <Link href="/getContext#abort-and-close">`getContext().close()`</Link> to close everything a telefunction returned to the page.
-
-From the client, you can manually close a stream early with <Link href="#close"><code>close()</code></Link> — or simply stop reading: `break` out of a `for await`, `reader.cancel()` a `ReadableStream`, or `channel.close()` a channel.
-
-There's one catch-all API, `close()`, plus several <Link href="/stream">per-stream-primitive</Link> APIs.
-
-| API | Side | Graceful / immediate | Closes |
-|---|---|---|---|
-| `close(value)` | client | Graceful | A returned resource or the resources in plain objects and arrays |
-| `gen.return()` / `break` | client | Graceful | One `AsyncGenerator` |
-| `reader.cancel()` | client | Graceful | One `ReadableStream` |
-| <Link href="/channel#channel-methods"><code>channel.close()</code></Link> | client & server | Graceful | One `Channel` / `BroadcastChannel` (both ends) |
-| <Link href="/channel#channel-methods"><code>channel.abort(value?)</code></Link> | client & server | Immediate | One `Channel` / `BroadcastChannel`, with an abort value |
-| `abort(call)` | client | Immediate | The in-flight call and any channels it opened |
-| <Link href="/withContext"><code>{'withContext(fn, { signal })'}</code></Link> | client | Immediate | The call and any channels it opened, via an `AbortSignal` |
-
-**Graceful**: flush buffered data, then close.  
-**Immediate**: cancel in-flight work.  
-
-
-## `close()`
-
-Pass the call to close the streams in what it returns, even if the response hasn't arrived yet. You can also pass the result, or a single stream.
-
-```ts
+```ts ts-only
+// Chat.ts
 // Environment: client
 
 import { close } from 'telefunc/client'
-import { onLoadDashboard } from './Dashboard.telefunc'
+import { onJoinChat } from './Chat.telefunc'
 
-const result = await onLoadDashboard()
+const chat = onJoinChat(roomId)
+leaveButton.onclick = () => close(chat)
+const { room } = await chat
+room.subscribe(showMessage)
+```
 
-// Read what you need...
-const { value } = await result.stream.next()
+```ts ts-only
+// Whiteboard.ts
+// Environment: client
 
-// Close one of them
-close(result.channel)
+import { close } from 'telefunc/client'
+import { onOpenBoard } from './Whiteboard.telefunc'
 
-// Or everything at once
-close(result)
+const board = await onOpenBoard({ boardId })
+await close(board.doc) // Only the document
+// close(board) closes everything the call returned
 ```
 
 ## `abort()`
 
-To stop a call **immediately** instead of gracefully, use `abort()` — the request is cancelled, and the pending call rejects with an `Abort` error (or, if you're mid-stream, that error surfaces on the next read instead):
+Stops a call immediately. Pass the call itself. A pending call rejects with an `Abort`. If the answer already arrived, the next read rejects.
 
-```ts
+```ts ts-only
+// Dashboard.ts
 // Environment: client
 
-import { abort } from 'telefunc/client'
+import { Abort, abort } from 'telefunc/client'
+import { onLoadDashboard } from './Dashboard.telefunc'
 
 const call = onLoadDashboard()
-abort(call) // cancels the in-flight call
+cancelButton.onclick = () => abort(call)
+
+try {
+  const { report } = await call
+  showReport(await report)
+} catch (err) {
+  if (!(err instanceof Abort)) throw err
+}
 ```
 
-To abort via an `AbortSignal` instead, use <Link href="/withContext"><code>{'withContext(fn, { signal })'}</code></Link>.
+If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { signal })`</Link>.
 
+To close everything from your server, use <Link href="/getContext#close">`getContext().close()`</Link>.
 
 ## See also
 
 - <Link href="/onClose" />
-- <Link href="/stream" />
-- <Link href="/channel" />
+- <Link href="/realtime" />

@@ -1,0 +1,132 @@
+.doc-page .lead p {
+  margin-top: 20px;
+  font-size: 21px;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+  color: var(--dp-color-heading);
+}
+
+.with-picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 32px;
+  align-items: start;
+}
+/* The picture starts where the first line's capitals do: they stand a little below the middle of their line */
+.with-picture .picture {
+  margin-top: calc((1lh - 1cap) / 2 + 0.048em);
+}
+.doc-page :is(.with-picture, .named) p {
+  text-wrap: pretty;
+}
+.doc-page .with-picture p:first-child {
+  margin-top: 0;
+}
+.doc-page .with-picture p:last-child {
+  margin-bottom: 0;
+}
+
+.wide-picture {
+  margin-block: 24px 28px;
+}
+.wide-picture .picture:last-child {
+  display: none;
+  max-height: 560px;
+}
+
+.wide-picture .function .pane {
+  stroke: var(--brand);
+}
+
+/* Each name stands in a column of its own */
+.doc-page .named p {
+  position: relative;
+  margin: 0;
+  padding: 20px 0 20px 176px;
+}
+.doc-page .named p:first-child {
+  padding-top: 0;
+}
+.doc-page .named p + p {
+  border-top: 1px solid var(--line);
+}
+.doc-page .named strong {
+  position: absolute;
+  left: 0;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+
+/* Questions in two columns, each above its answer */
+.doc-page .asked {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 40px;
+}
+.doc-page .asked p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.doc-page .asked strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+
+@media (max-width: 640px) {
+  .doc-page .asked {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  /* Each row is a block: what happens, then both answers below each other */
+  .doc-page .compared :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .doc-page .compared thead {
+    display: none;
+  }
+  .doc-page .compared tr {
+    padding-block: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .doc-page .compared td {
+    padding: 0;
+    border: 0;
+  }
+  .doc-page .compared td:nth-child(2) {
+    margin-block: 6px 2px;
+    color: var(--dp-color-muted);
+  }
+  .doc-page .compared td:nth-child(2)::before {
+    content: 'On a WebSocket: ';
+  }
+  .doc-page .compared td:nth-child(3)::before {
+    content: 'With Telefunc: ';
+  }
+  .wide-picture .picture:first-child {
+    display: none;
+  }
+  .wide-picture .picture:last-child {
+    display: block;
+  }
+  .doc-page .lead p {
+    font-size: 19px;
+  }
+  .with-picture {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .with-picture .picture {
+    margin-top: 0;
+  }
+  .doc-page .named p {
+    padding-left: 0;
+  }
+  .doc-page .named strong {
+    position: static;
+    display: block;
+    margin-bottom: 4px;
+  }
+}

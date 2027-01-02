@@ -1,6 +1,6 @@
 export { TaskModal, errorMessage }
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Abort } from 'telefunc/client'
 import {
   HTTP_URL,
@@ -21,6 +21,7 @@ import {
 } from './board'
 import type { Joined } from './Presence'
 import { RichTextField } from './RichTextField'
+import { useDialog } from './utils/useDialog'
 import { useTaskSession } from './utils/useTaskSession'
 
 type EditedFields = { status?: Status; priority?: Priority; assignee?: string; url?: string; tagsText?: string }
@@ -28,37 +29,42 @@ type EditedFields = { status?: Status; priority?: Priority; assignee?: string; u
 /** Dialog to create a task (`task` undefined) or edit one collaboratively via `@telefunc/yjs` + TipTap. */
 function TaskModal({
   task,
+  listedAt,
   status,
   joined,
   editors = [],
-  onSave,
+  onCreate,
+  onEdit,
   onDelete,
   onDismissedError,
   onClose,
 }: {
   task: Task | undefined
+  listedAt: number | undefined
   status: Status
   joined: Joined | undefined
   /** The others who have this task open. */
   editors: readonly Peer[] | undefined
-  onSave: (input: TaskEditInput | TaskInput) => Promise<void>
-  onDelete: (() => Promise<void>) | undefined
+  onCreate: (input: TaskInput) => Promise<void>
+  onEdit: (task: Task, input: TaskEditInput) => Promise<void>
+  onDelete: (task: Task) => Promise<void>
   onDismissedError: (message: string) => void
   onClose: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const { dialog, dismiss } = useDialog(onClose)
   const formRef = useRef<HTMLFormElement>(null)
-  const taskId = task?.id
-  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined)
+  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(task?.id, joined, listedAt)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})
   const [error, setError] = useState<string>()
   const [isBusy, setIsBusy] = useState(false)
 
-  const isLoading = Boolean(taskId) && !doc
-  const isDisabled = isLoading || isBusy
-  const isReadOnly = isBusy || isClosed
+  const editor = doc && awareness && { doc, awareness, disabled: isBusy || isClosed }
+  let heading = 'New task'
+  if (task) heading = `Edit ${task.code}`
+  let retryLabel = 'Retry'
+  if (doc) retryLabel = 'Reconnect'
   const displayStatus = edited.status ?? task?.status ?? status
   const displayPriority = edited.priority ?? task?.priority ?? 'medium'
   const displayAssignee = edited.assignee ?? task?.assignee ?? ''
@@ -72,14 +78,11 @@ function TaskModal({
         .filter(Boolean),
     ),
   ]
-
-  useLayoutEffect(() => {
-    const el = dialog.current
-    if (!el) throw new Error('Missing dialog element.')
-    el.showModal()
-    // Gives the focus back
-    return () => el.close()
-  }, [])
+  let hint = 'hint'
+  if (tags.length > MAX_TAGS) hint += ' hint--error'
+  const assignee = displayAssignee.trim()
+  let url = displayUrl.trim()
+  if (url && !HTTP_URL.test(url)) url = `https://${url}`
 
   useEffect(() => doc?.onError(() => setError('That was too much text at once, so it was undone.')), [doc])
 
@@ -88,59 +91,69 @@ function TaskModal({
     setError(undefined)
     try {
       await action()
-      onClose()
+      void dismiss()
     } catch (err) {
-      const message = errorMessage(err)
-      if (!dialog.current) {
-        onDismissedError(message)
-        return
-      }
-      setError(message)
+      showError(errorMessage(err))
       setIsBusy(false)
     }
   }
 
+  function showError(message: string) {
+    if (dialog.current === null || dialog.current.inert) onDismissedError(message)
+    else setError(message)
+  }
+
+  function findProblem(): string | undefined {
+    if (!task && !title.trim()) return 'Give the task a title.'
+    if (tags.length > MAX_TAGS) return `Use at most ${MAX_TAGS} tags.`
+    const longTag = tags.find((tag) => tag.length > LIMITS.tag)
+    if (longTag) return `Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (isDisabled) return
-    const trimmedAssignee = displayAssignee.trim()
-    const trimmedUrl = displayUrl.trim()
-    if (!task && !title.trim()) return setError('Give the task a title.')
-    if (trimmedAssignee.length > LIMITS.assignee) {
-      return setError(`Assignee must be at most ${LIMITS.assignee} characters (${trimmedAssignee.length}).`)
-    }
-    if (trimmedUrl.length > LIMITS.url) {
-      return setError(`Link must be at most ${LIMITS.url} characters (${trimmedUrl.length}).`)
-    }
-    if (trimmedUrl && !HTTP_URL.test(trimmedUrl)) {
-      return setError('Link must start with http:// or https://.')
-    }
-    if (tags.length > MAX_TAGS) return setError(`Use at most ${MAX_TAGS} tags.`)
-    const longTag = tags.find((tag) => tag.length > LIMITS.tag)
-    if (longTag) {
-      return setError(`Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`)
-    }
+    if (isBusy) return
+    const problem = findProblem()
+    if (problem) return setError(problem)
+    if (task) return leave()
+    const text = { title: title.trim(), description: description.trim() }
+    const input = { ...text, status: displayStatus, priority: displayPriority, assignee, tags, url }
+    void run(() => onCreate(input))
+  }
 
-    const input: TaskEditInput | TaskInput = task
-      ? {
-          ...(edited.status !== undefined && { status: edited.status }),
-          ...(edited.priority !== undefined && { priority: edited.priority }),
-          ...(edited.assignee !== undefined && { assignee: trimmedAssignee }),
-          ...(edited.tagsText !== undefined && { tags }),
-          ...(edited.url !== undefined && { url: trimmedUrl }),
-        }
-      : {
-          title: title.trim(),
-          description: description.trim(),
-          status: displayStatus,
-          priority: displayPriority,
-          assignee: trimmedAssignee,
-          tags,
-          url: trimmedUrl,
-        }
-    // The text saves by itself
-    if (Object.keys(input).length === 0) return onClose()
-    void run(() => onSave(input))
+  function leave() {
+    void dismiss()
+    void saveEdited()
+  }
+
+  /** An existing task saves each field as the visitor leaves it. */
+  async function saveEdited() {
+    if (!task || Object.keys(edited).length === 0) return
+    const problem = findProblem()
+    if (problem) return showError(problem)
+    setEdited({})
+    const isSaved = await save(task, {
+      ...(edited.assignee !== undefined && { assignee }),
+      ...(edited.tagsText !== undefined && { tags }),
+      ...(edited.url !== undefined && { url }),
+    })
+    if (isSaved === false) setEdited((newer) => ({ ...edited, ...newer }))
+  }
+
+  function choose(choice: Pick<EditedFields, 'status' | 'priority'>) {
+    if (task) void save(task, choice)
+    else setEdited((prev) => ({ ...prev, ...choice }))
+  }
+
+  async function save(task: Task, input: TaskEditInput): Promise<boolean> {
+    setError(undefined)
+    try {
+      await onEdit(task, input)
+      return true
+    } catch (err) {
+      showError(errorMessage(err))
+      return false
+    }
   }
 
   return (
@@ -150,13 +163,13 @@ function TaskModal({
       aria-labelledby="modal-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        leave()
       }}
     >
       <form ref={formRef} onSubmit={submit}>
         <header className="modal__header">
           <div className="modal__title-row">
-            <h2 id="modal-title">{task ? `Edit ${task.code}` : 'New task'}</h2>
+            <h2 id="modal-title">{heading}</h2>
             {task?.url && (
               <a className="modal__link" href={task.url} target="_blank" rel="noopener noreferrer">
                 {linkHost(task.url)}
@@ -177,71 +190,68 @@ function TaskModal({
               <span className="modal__collab-label">Editing live</span>
               <div className="avatars">
                 {editors.slice(0, 4).map(({ id, name, color, ink }) => (
-                  <span key={id} className="avatar avatar--sm" style={{ background: color, color: ink }} title={name}>
+                  <span key={id} className="avatar" style={{ background: color, color: ink }} title={name}>
                     {initials(name)}
                   </span>
                 ))}
               </div>
             </div>
           )}
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" />
+          <button type="button" className="icon-button" aria-label="Close" onClick={leave}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+              <path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
           </button>
         </header>
-        {problem ? (
+        {problem && (
           <div className="modal__error modal__error--row" role="alert">
             <span>{problem}</span>
             {retry && (
               <button type="button" className="button button--subtle" disabled={isOpening} onClick={retry}>
-                {doc ? 'Reconnect' : 'Retry'}
+                {retryLabel}
               </button>
             )}
           </div>
-        ) : (
-          isLoading && (
-            <p className="modal__status" role="status">
-              Connecting to live editor…
-            </p>
-          )
         )}
-        {taskId ? (
+        {task && (
           <>
             <div className="modal__field">
               <span className="modal__label">Title</span>
-              {doc && awareness ? (
+              {editor && (
                 <RichTextField
-                  doc={doc}
+                  {...editor}
                   field="title"
-                  awareness={awareness}
                   placeholder="Short summary of the task"
                   autoFocus
-                  disabled={isReadOnly}
                   ariaLabel="Title"
                   onSubmit={() => formRef.current?.requestSubmit()}
                 />
-              ) : (
-                <div className="editor editor--single editor--loading" aria-hidden />
+              )}
+              {!editor && (
+                <div className="editor editor--single editor--loading">
+                  {!problem && (
+                    <p className="modal__status" role="status">
+                      Opening task…
+                    </p>
+                  )}
+                </div>
               )}
             </div>
             <div className="modal__field">
               <span className="modal__label">Description</span>
-              {doc && awareness ? (
+              {editor && (
                 <RichTextField
-                  doc={doc}
+                  {...editor}
                   field="description"
-                  awareness={awareness}
                   placeholder="Add notes, links, or a checklist…"
-                  disabled={isReadOnly}
                   ariaLabel="Description"
                 />
-              ) : (
-                <div className="editor editor--loading" aria-hidden />
               )}
+              {!editor && <div className="editor editor--loading" aria-hidden />}
             </div>
           </>
-        ) : (
+        )}
+        {!task && (
           <>
             <label>
               Title
@@ -276,8 +286,8 @@ function TaskModal({
             <select
               name="status"
               value={displayStatus}
-              disabled={isDisabled}
-              onChange={(event) => setEdited((prev) => ({ ...prev, status: event.target.value as Status }))}
+              disabled={isBusy}
+              onChange={(event) => choose({ status: STATUSES[event.target.selectedIndex] })}
             >
               {STATUSES.map((value) => (
                 <option key={value} value={value}>
@@ -291,8 +301,8 @@ function TaskModal({
             <select
               name="priority"
               value={displayPriority}
-              disabled={isDisabled}
-              onChange={(event) => setEdited((prev) => ({ ...prev, priority: event.target.value as Priority }))}
+              disabled={isBusy}
+              onChange={(event) => choose({ priority: PRIORITIES[event.target.selectedIndex] })}
             >
               {PRIORITIES.map((value) => (
                 <option key={value} value={value}>
@@ -307,8 +317,9 @@ function TaskModal({
           <input
             name="assignee"
             value={displayAssignee}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, assignee: event.target.value }))}
+            onBlur={saveEdited}
             maxLength={LIMITS.assignee}
             placeholder="Unassigned"
           />
@@ -318,9 +329,10 @@ function TaskModal({
           <input
             name="url"
             value={displayUrl}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, url: event.target.value }))}
-            type="url"
+            onBlur={saveEdited}
+            inputMode="url"
             maxLength={LIMITS.url}
             placeholder="https://..."
           />
@@ -330,11 +342,12 @@ function TaskModal({
           <input
             name="tags"
             value={displayTagsText}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, tagsText: event.target.value }))}
-            placeholder="ux, d1"
+            onBlur={saveEdited}
+            placeholder="Design, Store"
           />
-          <span className={tags.length > MAX_TAGS ? 'hint hint--error' : 'hint'}>
+          <span className={hint}>
             Comma-separated, {tags.length}/{MAX_TAGS}
           </span>
         </label>
@@ -344,21 +357,24 @@ function TaskModal({
           </p>
         )}
         <footer className="modal__footer">
-          {onDelete && (
+          {task && (
             <button
               type="button"
               className="button button--ghost button--danger"
               disabled={isBusy}
-              onClick={() => run(onDelete)}
+              onClick={() => run(() => onDelete(task))}
             >
               Delete
             </button>
           )}
-          <button type="button" className="button button--ghost" onClick={onClose}>
-            {task ? 'Close' : 'Cancel'}
-          </button>
-          <button type="submit" className="button button--primary" disabled={isDisabled}>
-            {isBusy ? 'Saving…' : task ? 'Save' : 'Create task'}
+          {!task && (
+            <button type="button" className="button button--ghost" onClick={leave}>
+              Cancel
+            </button>
+          )}
+          <button type="submit" className="button button--primary" disabled={isBusy}>
+            {task && 'Done'}
+            {!task && 'Create task'}
           </button>
         </footer>
       </form>

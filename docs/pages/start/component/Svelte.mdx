@@ -1,0 +1,15 @@
+```html
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onNewTodo } from './TodoList.telefunc'
+
+async function add() {
+  const todos = await onNewTodo('Buy bread') // [!code highlight]
+  alert(todos.map((todo) => todo.text).join(', '))
+}
+</script>
+
+<button onclick={add}>Add bread</button>
+```
