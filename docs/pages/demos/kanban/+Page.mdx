@@ -22,12 +22,12 @@ Move your cursor and watch it appear on the other screen. Then open the same car
 // src/worker.ts
 // Environment: server
 
-getTasks: shield(z.string(), (boardId) =>
+getTasks: shield(boardId, (boardId) =>
   db()
     .select(boardColumns)
     .from(tasks)
-    .where(eq(tasks.boardId, boardId))
-    .orderBy(tasks.position)
+    .where(and(eq(tasks.boardId, boardId), isNull(tasks.deletedAt)))
+    .orderBy(tasks.position, tasks.createdAt, tasks.id)
     .live(), // [!code highlight]
 ),
 ```
@@ -38,7 +38,7 @@ Read it with TanStack Query:
 // src/useBoard.ts
 // Environment: client
 
-const { data } = useQuery({
+const { data: confirmed } = useQuery({
   queryKey: ['tasks', boardId],
   queryFn: watch(api.getTasks, boardId),
 })
@@ -51,9 +51,10 @@ An ordinary database write updates every open board:
 // Environment: server
 
 moveTask: shield(
-  { id: z.string(), status: z.enum(STATUSES), position: z.number() },
-  async ({ id, status, position }) => {
-    await db().update(tasks).set({ status, position }).where(eq(tasks.id, id))
+  { boardId, id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
+  async ({ boardId, id, status, position }) => {
+    await assertBoardWritable(boardId)
+    await db().update(tasks).set({ status, position }).where(taskOf(boardId, id))
   },
 ),
 ```
@@ -64,23 +65,30 @@ moveTask: shield(
 // src/worker.ts
 // Environment: server
 
-joinBoard: shield(z.string(), async (boardId) => {
-  const room = await Room.getOrCreate(`kanban:${boardId}`)
-  Room.allow(room, { presence: true })
-  const me = await room.join({ identity: guestName(room) })
-  return { room, me } // [!code highlight]
+joinBoard: shield({ boardId, name: personName.optional() }, async ({ boardId, name }) => {
+  const room = await openRoom(boardId)
+  Room.allow(room, { presence: true, /* ... */ })
+  return { room, me: await joinAsGuest(room, name) } // [!code highlight]
 }),
 ```
 
-In the browser, share your cursor and draw everyone's:
+As people move their cursors, each page sends its position and draws the others:
 
 ```tsx ts-only
 // src/Presence.tsx
 // Environment: client
 
-const { room, me } = await api.joinBoard(boardId)
-board.addEventListener('pointermove', (e) => me.updatePresence({ cursor: toBoardPosition(e) }))
-room.onPresence((people) => drawCursors(people))
+const joined = await api.joinBoard({ boardId, name: recall('name') ?? undefined })
+joined.room.onPresence((entries) => {
+  for (const { participant, state } of entries) {
+    if (participant.id === joined.me.id || !state.cursor) continue
+    /* ... */
+  }
+})
+
+// src/Board.tsx, on pointer move
+const cursor = cursorAt(area.current, event)
+if (cursor) joined?.me.updatePresence({ cursor })
 ```
 
 ### The text
@@ -91,15 +99,17 @@ Everyone who opens a card shares its document in the board's room:
 // src/worker.ts
 // Environment: server
 
-openTask: shield(z.string(), async (id) => {
-  const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
-  if (!row) throw Abort()
-  const room = await Room.getOrCreate(`kanban:${row.boardId}`)
+openTask: shield(z.string().max(64), async (id) => {
+  const boardId = await boardOf(id)
+  if (!boardId) throw Abort('This task was deleted or reset.')
   const doc = await Doc.open({
-    room,
-    name: row.id,
-    load: () => loadTaskDoc(db(), row.id),
-    save: (bytes) => saveTaskDoc(db(), row.id, bytes),
+    room: await openRoom(boardId),
+    name: id,
+    load: () => loadTaskDoc(db(), id),
+    save: async (bytes) => {
+      await saveTaskDoc(db(), id, bytes)
+      await keepBoard(boardId)
+    },
   })
   Doc.allow(doc, { edit: true })
   return doc // [!code highlight]
@@ -108,7 +118,7 @@ openTask: shield(z.string(), async (id) => {
 
 Pass it to your editor, for example <Link href="/yjs#use-it-with-tiptap">TipTap</Link>.
 
-Excerpts from <RepoLink path="/examples/kanban-board" />.
+Shortened examples from <RepoLink path="/examples/kanban-board" />.
 
 ## Run it yourself
 
@@ -128,6 +138,6 @@ Open `http://localhost:3000` in two tabs. The database and its first cards are s
 1. Replace the `tasks` table with your own data.
 2. Change the query in `getTasks`, and keep `.live()` at the end.
 3. Pass the signed-in user in the <Link href="/stream/cloudflare#context">Worker's `context` function</Link> and check permissions in each telefunction.
-4. Keep `joinBoard` for the cursors and `openTask` for the shared text, or leave them out. Each works without the others.
+4. Keep `joinBoard` for the cursors and `openTask` for the shared text, or leave them out.
 
 When it's ready, <RepoLink path="/examples/kanban-board" text="the example’s readme" /> shows how to put it online.

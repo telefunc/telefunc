@@ -7,7 +7,7 @@ Everyone on your board sees each stroke as you draw. Only people with the link c
 
 ## How it's made
 
-The editor is [Excalidraw](https://github.com/excalidraw/excalidraw), an open-source whiteboard for one person. One function on the server makes it live for everyone:
+The editor is [Excalidraw](https://github.com/excalidraw/excalidraw), an open-source whiteboard. One function on the server makes it live for everyone:
 
 | What you see | What the function returns | Package |
 |---|---|---|
@@ -21,17 +21,16 @@ The editor is [Excalidraw](https://github.com/excalidraw/excalidraw), an open-so
 // src/Whiteboard.telefunc.ts
 // Environment: server
 
-export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => {
+const BoardInput = { boardId: z.uuid().optional(), name: Name.optional() }
+const onOpenBoard = shield(BoardInput, async (input) => {
+  /* ... */
+  const boardId = input.boardId ?? crypto.randomUUID()
   const room: BoardRoom = await Room.getOrCreate(boardId)
-  Room.allow(room, { presence: true })
   const board = await Board.open(room)
-  const me = await room.join({ meta: guest(room) })
-  return {
-    room,
-    me,
-    doc: board.doc,
-    draw: (elements: unknown[]) => board.draw(elements), // [!code highlight]
-  }
+  Room.allow(room, { presence: true, /* ... */ })
+  const me = await joinAsGuest(room, input.name)
+  const draw = (elements: unknown[]) => board.draw(elements)
+  return { boardId, room, me, doc: board.doc, draw }
 })
 ```
 
@@ -55,44 +54,43 @@ The board loads when someone opens it, and is saved about two seconds after a ch
 
 ### Connect the editor
 
-Send what you draw, one message at a time, and show what arrives:
+Each change goes into `unsent`. The editor sends one batch at a time and shows the changes it receives.
 
 ```ts ts-only
 // src/client/collaborate.ts
 // Environment: client
 
-const { room, me, doc, draw } = await onOpenBoard({ boardId })
-const elements = doc.getMap('elements')
-const unsent = new Map()
-let isSending = false
+const { doc, draw } = session
+const board = doc.getMap<ExcalidrawElement>('elements')
+board.observe((event) => receive(event.keysChanged))
 
-editor.onChange(async (scene) => {
-  for (const element of changedElements(scene)) unsent.set(element.id, element)
-  if (isSending) return
+async function send() {
   isSending = true
   while (unsent.size > 0) {
     const batch = [...unsent.values()]
     unsent.clear()
-    const problem = await draw(batch)
-    if (problem) editor.setToast({ message: problem })
+    const [problem] = await Promise.all([draw(batch), sleep(SEND_EVERY_MS)])
+    if (problem) editor.setToast({ message: problem, closable: true, duration: 8000 })
   }
   isSending = false
-})
-elements.observe(({ keysChanged }) => showElements(keysChanged))
+}
 ```
 
-Let Excalidraw draw everyone's cursors:
+Share your pointer with the room:
 
 ```tsx ts-only
 // src/client/Editor.tsx
 // Environment: client
 
-room.onPresence((people) => editor.updateScene({ collaborators: cursorsOf(people) }))
-
-<Excalidraw onPointerUpdate={({ pointer }) => me.updatePresence({ pointer })} />
+<Excalidraw
+  onPointerUpdate={({ pointer, button, pointersMap }) => {
+    const isPinch = pointersMap.size > 1
+    if (!isPinch) session.me.updatePresence({ pointer, button })
+  }}
+/>
 ```
 
-Excerpts from <RepoLink path="/examples/whiteboard" />.
+Shortened examples from <RepoLink path="/examples/whiteboard" />.
 
 ## Run it yourself
 

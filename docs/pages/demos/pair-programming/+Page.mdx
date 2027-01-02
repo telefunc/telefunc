@@ -20,24 +20,27 @@ Five small programs, each with a mistake. Fix one, alone or together: everyone i
 // Environment: server
 
 openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
-  const room: PeopleRoom = await Room.getOrCreate(roomId ?? nanoid())
-  Room.allow(room, { presence: true })
-  const identity = await identityOf(visitorKey)
-  const meta = newMember(room.getParticipants().map((p) => p.meta), name)
-  const me = await room.join({ identity, unique: 'replace', meta })
+  const id = roomId ?? nanoid()
+  const saved = env.SavedDoc.getByName(id)
+  /* ... */
+  const room: PeopleRoom = await Room.getOrCreate(id)
   const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
-  Doc.allow(doc, { edit: true }) // [!code highlight]
+  const identity = await identityOf(visitorKey)
+  /* ... */
+  const meta = await saved.seat(others(), name)
+  const me = await room.join({ identity, unique: 'replace', meta })
+  /* ... */
+  const hasSpace = spaceIn(doc)
+  Doc.allow(doc, { edit: hasSpace }) // [!code highlight]
+  const by = () => ({ id: me.id, name: me.meta.name })
 
   return {
-    room,
-    me,
-    doc,
-    progress,
+    room, me, doc, progress,
     startRun: shield(ProblemId, Code, async (problemId, code) => {
+      if (!mayAct()) return
       const startedAt = Date.now()
-      const by = { id: me.id, name: me.meta.name }
       const report: Report = { status: 'running', note: '', results: [], logs: [] }
-      runsOf(progress).set(problemId, { ...report, startedAt, by, code })
+      runsOf(progress).set(problemId, { ...report, startedAt, by: by(), code })
       return startedAt
     }),
   }
@@ -71,12 +74,11 @@ Pass the document and cursors to [CodeMirror](https://codemirror.net)'s Yjs plug
 // src/Editor.tsx
 // Environment: client
 
-const visitorKey = nanoid()
-const { me, doc } = await api.openRoom({ roomId, visitorKey, name })
-const extension = yCollab(doc.getText(problemId), doc.awareness(me))
+const code = codeOf(doc, problem.id)
+const extension = yCollab(code, doc.awareness(me), { undoManager })
 ```
 
-Excerpts from <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.
+Simplified excerpts from <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.
 
 ### Where the code runs
 
