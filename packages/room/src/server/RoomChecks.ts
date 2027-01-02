@@ -27,6 +27,10 @@ class RoomChecks {
   }
 
   withTypes(shield: ValueShield): RoomChecks {
+    // A helper can return the same room on every call.
+    for (const known of this.types) {
+      if (['data', 'meta', 'presence'].every((name) => known.getType(name) === shield.getType(name))) return this
+    }
     return new RoomChecks(this.schema, [...this.types, shield])
   }
 

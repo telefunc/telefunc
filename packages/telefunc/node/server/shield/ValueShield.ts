@@ -54,6 +54,7 @@ class ValueShield {
   }
 
   getType(name: string): Type | undefined {
+    if (this.types.length === 1) return this.types[0]?.getShield(name)
     const types = this.types.map((type) => type.getShield(name)).filter((type) => type !== undefined)
     if (types.length < 2) return types[0]
     return new UnionType(() => types)
