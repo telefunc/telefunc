@@ -14,7 +14,7 @@ import {
   type OrderingInfo,
   type ChannelPublishAck,
 } from 'telefunc/__internal'
-import type { ValueShield } from 'telefunc'
+import type { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
@@ -99,7 +99,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly roster: RosterStream
-  private readonly shield: ValueShield
+  private readonly shield: RoomChecks
   /** The members its client joined, each with its `selfDelivery`. */
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
@@ -124,7 +124,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   constructor({ room, roster, end, shield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
-    this.shield = shield
+    this.shield = room.checks.withTypes(shield)
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)
@@ -210,8 +210,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') {
-      const meta = this.shield.check('meta', req.meta)
-      return await this.room.joinStubMember(this, { ...req, meta })
+      const meta = await this.shield.meta(req.meta)
+      const joined = await this.room.joinStubMember(this, { ...req, meta })
+      if (meta === req.meta) return joined
+      return { ...joined, meta }
     }
     return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, shield: this.shield })
   }

@@ -10,7 +10,7 @@ import {
   type ServerBroadcastEnd,
   Tick,
 } from 'telefunc/__internal'
-import type { ValueShield } from 'telefunc'
+import type { RoomChecks } from './RoomChecks.js'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
@@ -64,7 +64,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
-  private readonly shield: ValueShield
+  private readonly shield: RoomChecks
   private readonly dmReplies = new PendingDmReplies()
   private readonly presenceTick = new Tick(() => this.flushPresence())
   /** Highest client presence `seq` received from the holding page, stamped
@@ -79,7 +79,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   constructor({ room, participant, end, shield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
-    this.shield = shield
+    this.shield = participant.checks.withTypes(shield)
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))

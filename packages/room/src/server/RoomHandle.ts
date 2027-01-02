@@ -6,7 +6,7 @@ import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
-import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
+import { normalizeJoinOptions, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
   type RoomDmEnvelope,
@@ -32,6 +32,7 @@ import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
+import { RoomChecks } from './RoomChecks.js'
 import { RoomWrites, type MemberActor } from './RoomWrites.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -60,7 +61,7 @@ type RoomHandleOptions = {
   claim: string | null
 }
 
-/** A member's request, and for a page's what checks its meta */
+/** A member's request and what checks its meta. */
 type MemberCall = MemberActor & { req: MemberRequest }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
@@ -87,6 +88,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private readonly localParticipants = new Map<string, ServerLocalParticipant>()
   private readonly admissions: Admissions
   readonly writes: RoomWrites
+  checks = RoomChecks.empty
 
   private readonly lanePlan: LanePlan
   private readonly roster: RosterStream
@@ -152,6 +154,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** Null for a join with `unique: 'reject'` whose identity is taken. */
   async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
+    const meta = await this.checks.meta(options.meta)
+    return this.joinWithMeta(store, { ...options, meta })
+  }
+
+  private async joinWithMeta(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
@@ -167,7 +174,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (joined) return participant
     if (unique === 'reject') return null
     // Another join took the identity at the same moment, and is replaced in turn.
-    return await this.admitParticipant(store, options)
+    return await this.joinWithMeta(store, options)
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */
@@ -201,9 +208,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.joinedLeft = Promise.all(leaving)
   }
 
+  private checksFor(id: string): RoomChecks {
+    return this.localParticipants.get(id)?.checks ?? this.checks
+  }
+
   /** A request of a participant here, which server code made. */
   async request(id: string, req: MemberRequest): Promise<unknown> {
-    return await this.perform({ actor: 'server', id, req })
+    return await this.perform({ actor: 'server', id, req, shield: this.checksFor(id) })
   }
 
   /** A member's request: from its participant here, from a page that joined through a
@@ -225,7 +236,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   publishText(from: string, data: unknown, retain: boolean | undefined): Promise<ChannelPublishAck> {
-    return this.writes.publishText({ actor: 'server', from, data, retain })
+    return this.writes.publishText({ actor: 'server', from, data, retain, shield: this.checksFor(from) })
   }
 
   /** A frame of a participant here, decoded as a holder elsewhere decodes it. */
@@ -235,7 +246,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     let message: unknown
     if (frame.text) message = decodeFrameMessage(frame)
     else message = frame.payload
-    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message })
+    const shield = this.checksFor(frame.from)
+    return this.writes.publishBinaryFrame({ actor: 'server', frame, framed, message, shield })
   }
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
@@ -443,7 +455,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.assertTakesJoins()
     const admission = new Admission({
       actor: 'page',
-      meta: ownMetadata(req.meta),
+      meta: req.meta,
       identity: null,
       hidden: false,
       unique: null,

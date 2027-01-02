@@ -1,4 +1,4 @@
-export { ParticipantBase }
+export { ParticipantBase, assertPresenceFits }
 export type { MemberLink }
 
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -286,15 +286,13 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   /** A participant that left has no presence to change, and a presence
    *  equal to its own changes nothing. */
-  private writePresence(state: PresenceState | null): void {
+  protected writePresence(state: PresenceState | null): void {
     if (this._left) return
     let next: OwnPresence | null = null
     if (state !== null) next = { state, serialized: stringify(state) }
     const serialized = next?.serialized ?? null
     if (serialized === this._presenceSerialized) return
-    const fits = serialized === null || utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES
-    const maxKiB = ROOM_PRESENCE_MAX_BYTES / 1024
-    assertUsage(fits, `Presence exceeds ${maxKiB} KiB serialized: send larger values in messages`)
+    if (serialized !== null) assertPresenceFits(serialized)
     this._sendPresence(serialized)
     this._presence = next
   }
@@ -673,4 +671,10 @@ async function forwardAck(reply: Promise<RoomResult>, resolve: (reply: RoomResul
 function byTrack(a: { track: string }, b: { track: string }): number {
   if (a.track < b.track) return -1
   return 1
+}
+
+function assertPresenceFits(serialized: string): void {
+  const fits = utf8ByteLength(serialized) <= ROOM_PRESENCE_MAX_BYTES
+  const maxKiB = ROOM_PRESENCE_MAX_BYTES / 1024
+  assertUsage(fits, `Presence exceeds ${maxKiB} KiB serialized: send larger values in messages`)
 }

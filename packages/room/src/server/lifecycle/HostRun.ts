@@ -7,7 +7,6 @@ import type { LocalParticipant, Room } from '../../types.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomHandle } from '../RoomHandle.js'
 import { ServerRoom } from '../room.js'
-import type { RoomReplica } from '../RoomReplica.js'
 import type { ServerLocalParticipant } from '../ServerLocalParticipant.js'
 assertIsNotBrowser()
 
@@ -30,10 +29,11 @@ class HostRun {
   private cleanup: StopHost = undefined
   private ended = false
 
-  constructor(replica: RoomReplica, app: RunHost) {
+  constructor(owner: RoomHandle, app: RunHost) {
     this.app = app
-    this.room = replica.handle(this.claim)
+    this.room = owner.replica.handle(this.claim)
     this.handle = ServerRoom.handleOf(this.room)
+    this.handle.checks = owner.checks
     this.host = this.handle.holdHost()
   }
 

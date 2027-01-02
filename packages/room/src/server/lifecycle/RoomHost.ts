@@ -88,7 +88,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
 
   protected newRun(): HostRun {
     assert(this.standingBy !== null)
-    return new HostRun(this.replica, this.standingBy.run)
+    return new HostRun(this.standingBy.handle, this.standingBy.run)
   }
 
   protected async takeFor(store: RoomStore, run: HostRun, gone: string | null): Promise<HostRecord> {

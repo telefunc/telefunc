@@ -5,8 +5,10 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import type { ValueShield } from 'telefunc'
+import { isShieldValidationError, type ValueShield } from 'telefunc'
+import type { RoomChecks } from './RoomChecks.js'
 import { reportRoomError } from './common/reportRoomError.js'
+import { assertPresenceFits } from '../shared/ParticipantBase.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
@@ -73,6 +75,7 @@ async function roomResult(work: Promise<unknown>): Promise<RoomResult> {
   try {
     return { ok: true, value: await work }
   } catch (err) {
+    if (isShieldValidationError(err)) throw err
     if (err instanceof RuleAbort) throw err.error
     return toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
   }
@@ -101,15 +104,17 @@ type PagePresence = {
   stub: RoomStub | RoomParticipantStub
   id: string
   presence: string | null
-  shield: ValueShield
+  shield: RoomChecks
 }
 
 function readPagePresence({ stub, id, presence, shield }: PagePresence): string | null | undefined {
   if (presence === null) return null
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  const read = shield.read('presence', state)
-  if (!read || !stub.allowsPresence(id, read.value)) return undefined
-  if (read.value === state) return presence
-  return stringify(read.value)
+  const checked = shield.presence(state)
+  if (!checked || !stub.allowsPresence(id, checked)) return undefined
+  if (checked === state) return presence
+  const serialized = stringify(checked)
+  assertPresenceFits(serialized)
+  return serialized
 }

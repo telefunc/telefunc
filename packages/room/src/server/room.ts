@@ -1,5 +1,6 @@
 export { ServerRoom, roomOf }
 
+import { CHECKED_BY_TYPES, type CheckedByTypes, type ValueShield } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertKnownOptions } from '../shared/arguments.js'
@@ -20,7 +21,7 @@ const SERVER_ROOM_BRAND: unique symbol = Symbol.for('telefunc.ServerRoom')
 
 /** The user's `Room` for one `Room.get()`: the public methods, over the handle that does
  *  the work, which Room's own code is given instead. */
-class ServerRoom extends RoomView implements Room {
+class ServerRoom extends RoomView implements Room, CheckedByTypes {
   readonly [SERVER_ROOM_BRAND] = true
   private readonly handle: RoomHandle
 
@@ -29,6 +30,10 @@ class ServerRoom extends RoomView implements Room {
     super(handle.remotes)
     this.handle = handle
     rooms.set(handle.state, this)
+  }
+
+  [CHECKED_BY_TYPES](shield: ValueShield): void {
+    this.handle.checks = this.handle.checks.withTypes(shield)
   }
 
   static isServerRoom(value: unknown): value is ServerRoom {

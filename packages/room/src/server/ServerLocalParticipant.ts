@@ -1,6 +1,6 @@
 export { ServerLocalParticipant }
 
-import { handleCallbackBug } from 'telefunc/__internal'
+import { CHECKED_BY_TYPES, type CheckedByTypes, type ValueShield, handleCallbackBug } from 'telefunc/__internal'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { type TrackKey } from '../shared/binary.js'
@@ -19,7 +19,8 @@ import { ParticipantBase } from '../shared/ParticipantBase.js'
 import { RoomParticipantStub } from './RoomParticipantStub.js'
 import type { StubEndpoint } from './pageRequests.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
-import type { Sender } from '../types.js'
+import type { RoomChecks } from './RoomChecks.js'
+import type { Sender, PresenceState } from '../types.js'
 import type { RoomHandle } from './RoomHandle.js'
 assertIsNotBrowser()
 
@@ -37,8 +38,9 @@ type ServerLocalParticipantOptions = {
 
 /** Server-side `LocalParticipant`, returned by `ServerRoom.join()`. Its
  *  acts go to its room's writes. */
-class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
+class ServerLocalParticipant extends ParticipantBase<RoomHandle> implements CheckedByTypes {
   readonly [SERVER_PARTICIPANT_BRAND] = true
+  checks: RoomChecks
   private metaMirror: MetaMirror | null = null
   /** The client holding this participant, which its inbox forwards to
    *  instead of local listeners. */
@@ -49,6 +51,11 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
   constructor({ room, participant, incomingDemand }: ServerLocalParticipantOptions) {
     super({ participant, rewinds: room.model.metaRewinds, link: room })
     this.incomingDemand = incomingDemand
+    this.checks = room.checks
+  }
+
+  [CHECKED_BY_TYPES](shield: ValueShield): void {
+    this.checks = this.checks.withTypes(shield)
   }
 
   static isServerLocalParticipant(value: unknown): value is ServerLocalParticipant {
@@ -69,6 +76,12 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     this._demandStale(track)
     this._changed()
     this.holder?.demandChanged(track, change)
+  }
+
+  protected override writePresence(state: PresenceState | null): void {
+    if (state === null) return super.writePresence(null)
+    const checked = this.checks.presence(state)
+    if (checked !== undefined) super.writePresence(checked)
   }
 
   /** The exchange sends it at its tick, and the client holding it hears it too. */

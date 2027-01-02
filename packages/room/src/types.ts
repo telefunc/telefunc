@@ -2,6 +2,8 @@ export type {
   Room,
   RoomInfo,
   RoomOptions,
+  RoomSchema,
+  CheckedRoom,
   RoomMeta,
   RoomGetOptions,
   GetOrCreateOptions,
@@ -39,7 +41,7 @@ export type {
 }
 
 import type { ChannelPublishInfo } from 'telefunc/client'
-import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import type { InferOutput, ShieldArg, StandardSchemaV1, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
@@ -175,9 +177,36 @@ type InitialMeta<M> = {
 type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
 type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 
-type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, keyof RoomGetOptions>
-type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
-interface RoomSetup extends RoomGetOptions {
+type SchemaFields = Exclude<ShieldArg, StandardSchemaV1>
+type SchemaFor<T> = StandardSchemaV1<unknown, T> | (SchemaFields & { [K in keyof T]: SchemaFor<T[K]> })
+
+type RoomSchema<P = ParticipantMeta, Pub = unknown, Pres = PresenceState> = {
+  message?: SchemaFor<Pub>
+  /** The presence schema must validate synchronously. */
+  presence?: SchemaFor<Pres>
+  meta?: SchemaFor<P>
+}
+
+type Parsed<S, Default> = S extends ShieldArg ? InferOutput<S> : Default
+type CheckedRoom<
+  M extends RoomMeta,
+  P extends ParticipantMeta,
+  Pub,
+  Pres extends PresenceState,
+  S extends RoomSchema,
+> = Room<M, Parsed<S['meta'], P>, Parsed<S['message'], Pub>, Parsed<S['presence'], Pres>>
+
+type SchemaOption<S> = {
+  /** Check messages, presence and participant metadata from the page and the server. */
+  schema?: S
+}
+type RoomOptions<M extends RoomMeta = RoomMeta, S extends RoomSchema = RoomSchema> = MetaOption<M> &
+  RoomSetup &
+  SchemaOption<S>
+type GetOrCreateOptions<M extends RoomMeta = RoomMeta, S extends RoomSchema = RoomSchema> = MetaOption<M> &
+  RoomSetup &
+  RoomGetOptions<S>
+interface RoomSetup {
   /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
    *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
@@ -186,7 +215,7 @@ interface RoomSetup extends RoomGetOptions {
   departureTimeout?: number
 }
 
-type RoomGetOptions = {
+type RoomGetOptions<S extends RoomSchema = RoomSchema> = SchemaOption<S> & {
   /** Hold a bounded server-side live tail until the client's first subscription. */
   tail?: boolean
 }
