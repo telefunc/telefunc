@@ -1,4 +1,4 @@
-export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs }
+export type { StandardSchemaV1, ShieldArg, SchemaFor, InferInputs, InferOutput, InferOutputs }
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -36,6 +36,8 @@ declare namespace StandardSchemaV1 {
 type ShieldArg = StandardSchemaV1 | FieldMap
 // The wire format only carries string fields
 type FieldMap = { readonly [field: string]: ShieldArg; readonly [field: symbol]: never }
+
+type SchemaFor<T> = StandardSchemaV1<T, NoInfer<T>> | (FieldMap & { readonly [K in keyof T]: SchemaFor<T[K]> })
 
 type Infer<Arg, Side extends 'input' | 'output'> = Arg extends StandardSchemaV1
   ? NonNullable<Arg['~standard']['types']>[Side]

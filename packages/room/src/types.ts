@@ -40,7 +40,7 @@ export type {
 }
 
 import type { ChannelPublishInfo } from 'telefunc/client'
-import type { ShieldArg, StandardSchemaV1, TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import type { SchemaFor, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
@@ -176,10 +176,8 @@ type InitialMeta<M> = {
 type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
 type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 
-type SchemaFields = Exclude<ShieldArg, StandardSchemaV1>
-type SchemaFor<T> = StandardSchemaV1<T, NoInfer<T>> | (SchemaFields & { readonly [K in keyof T]: SchemaFor<T[K]> })
-
 type RoomSchema<P = ParticipantMeta, Pub = unknown, Pres = PresenceState> = {
+  /** The message schema must validate synchronously. */
   message?: SchemaFor<Pub>
   /** The presence schema must validate synchronously. */
   presence?: SchemaFor<Pres>

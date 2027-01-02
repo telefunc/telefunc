@@ -11,7 +11,6 @@ import { LossyStream } from '../LossyStream.js'
 import { EVERY_STREAM } from '../broadcastPayload.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
 import { END_CAUSE } from '../endCause.js'
-import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ACK_STATUS, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
 import type { BroadcastKind, AttachState, Want } from '../../wire/payloads.js'
@@ -547,9 +546,6 @@ class ServerBroadcastEnd extends ServerChannel {
   protected override answerFailed(seq: number, err: unknown): void {
     if (err instanceof ChannelOverflowError) {
       return this.sendAckRes(seq, err.message, ACK_STATUS.OVERFLOW)
-    }
-    if (isShieldValidationError(err)) {
-      return this.sendShieldError(seq, err.issues)
     }
     super.answerFailed(seq, err)
   }

@@ -1,4 +1,4 @@
-export { assertSchema, isStandardSchema }
+export { ownSchema, assertSchema, isStandardSchema }
 
 import pc from '@brillout/picocolors'
 import { assertUsage } from '../../../../utils/assert.js'
@@ -8,6 +8,18 @@ import { isPlainObject } from '../../../../utils/isPlainObject.js'
 import type { ShieldArg, StandardSchemaV1 } from './StandardSchema.js'
 
 const SEE = 'See https://telefunc.com/shield'
+
+/** Take the options at construction, before the caller can change them. */
+function ownSchema<S extends object>(schema: S | undefined, what: string, keys: readonly string[]): S | undefined {
+  if (schema === undefined) return
+  assertUsage(isPlainObject(schema), `${what} schema should be an object`)
+  const owned = { ...schema }
+  for (const [name, field] of Object.entries(owned)) {
+    assertUsage(keys.includes(name), `Unknown ${what} schema option: ${name}`)
+    if (field !== undefined) assertSchema(field, `${what} schema.${name}`)
+  }
+  return owned
+}
 
 /** `path` says which one: `argument 0.title` */
 function assertSchema(schema: unknown, path: string): asserts schema is ShieldArg {

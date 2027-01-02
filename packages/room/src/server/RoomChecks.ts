@@ -1,7 +1,8 @@
 export { RoomChecks }
 
 import { isShieldValidationError, type ValueShield } from 'telefunc'
-import { checkSchema, handleCallbackBug, isPromise, mapMaybePromise } from 'telefunc/__internal'
+import { checkMessage, checkSchema, checkSyncSchema } from 'telefunc/__internal'
+import type { Actor } from './PageRules.js'
 import { freezeMeta } from '../shared/freezeMeta.js'
 import { isRecord, ownDelivered, ownMetadata } from '../shared/arguments.js'
 import type { ParticipantMeta, PresenceState, RoomSchema } from '../types.js'
@@ -21,10 +22,8 @@ class RoomChecks {
     return new RoomChecks(this.schema, types)
   }
 
-  message(value: unknown): unknown {
-    if (!this.schema.message) return this.checkTypes('data', value)
-    const parsed = checkSchema(this.schema.message, value, 'a room message')
-    return mapMaybePromise(parsed, (data) => this.checkTypes('data', data))
+  message(sender: Actor, value: unknown): unknown {
+    return checkMessage(sender, this.types, 'data', value, this.schema.message)
   }
 
   private checkTypes<T>(name: string, value: T): T {
@@ -45,11 +44,7 @@ class RoomChecks {
   presence(state: PresenceState): PresenceState | undefined {
     try {
       if (this.schema.presence) {
-        const parsed = checkSchema(this.schema.presence, ownDelivered(state), 'participant presence')
-        if (isPromise(parsed)) {
-          void parsed.catch(handleCallbackBug)
-          assertUsage(false, 'Room schema.presence must validate synchronously')
-        }
+        const parsed = checkSyncSchema(this.schema.presence, ownDelivered(state), 'participant presence')
         assertUsage(isRecord(parsed), 'Room schema.presence should return an object')
         state = ownDelivered(parsed)
       }

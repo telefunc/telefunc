@@ -33,7 +33,7 @@ import {
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
 import { hasKey } from '../shared/hasKey.js'
-import { ownMessage, senderSnapshot } from '../shared/arguments.js'
+import { senderSnapshot } from '../shared/arguments.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -157,20 +157,6 @@ class RoomWrites {
     })
   }
 
-  publishAsRoom(
-    checks: RoomChecks,
-    data: unknown,
-    send: (id: string, message: unknown, room: RoomIncarnation) => Promise<RoomSendReceipt>,
-  ): Promise<RoomSendReceipt> {
-    const owned = ownMessage(data)
-    return this.inCallOrder({ key: 'room' }, async (sent) => {
-      const message = await checks.message(owned)
-      const publishing = send(this.incarnation.id, message, this.incarnation)
-      sent()
-      return publishing
-    })
-  }
-
   /** One call: the page's rule, a binary track's admission, then the commit; the
    *  after-hook runs once it answered. */
   async publish(input: PublishInput): Promise<ChannelPublishAck> {
@@ -181,10 +167,7 @@ class RoomWrites {
       { key, id: from, hasRule: rule !== null },
       async (sent, admitted) => {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-        if (hasKey(input, 'data') || input.frame.text) {
-          message = input.checks.message(message)
-          if (isPromise(message)) message = await message
-        }
+        if (hasKey(input, 'data') || input.frame.text) message = input.checks.message(input.actor, message)
         const sender = this.memberSender(from)
         const stamp = this.stampedSender(from, sender)
         if (rule) await rule(sender, message, { track })

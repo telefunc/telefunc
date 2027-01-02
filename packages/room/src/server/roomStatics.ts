@@ -365,9 +365,8 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
   const id = roomIdOf(room)
   if (ServerRoom.isServerRoom(room)) {
-    const { checks, writes } = ServerRoom.handleOf(room)
-    if (checks.schema.message) return writes.publishAsRoom(checks, data, sendRoomData)
-    data = checks.message(data)
+    const { checks, replica } = ServerRoom.handleOf(room)
+    return sendRoomData(id, checks.message('server', data), replica.incarnation)
   }
   return sendRoomData(id, data)
 }

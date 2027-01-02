@@ -28,7 +28,7 @@ import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
 import type { CheckedByTypes, TELEFUNC_SHIELDS, ValueShield } from 'telefunc/__internal'
-import { assertSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
+import { ownSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -103,7 +103,7 @@ function get<
 async function get(this: CheckedByTypes | undefined, id: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail', 'schema'], 'Room.get()')
   const tail = options?.tail === true
-  const schema = ownSchema(options?.schema)
+  const schema = roomSchema(options?.schema)
   const types = this?.[CHECKED_BY_TYPES]
   return await withStatics((statics) => statics.get(id, { tail, schema, types }))
 }
@@ -250,18 +250,11 @@ function normalizeRoomOptions(options: RoomOptions | undefined, types?: ValueShi
   const departureTimeout = options?.departureTimeout ?? defaults.departureTimeout
   assertRoomTimeout(emptyTimeout, 'options.emptyTimeout')
   assertRoomTimeout(departureTimeout, 'options.departureTimeout')
-  return { meta: ownMetadata(meta), emptyTimeout, departureTimeout, schema: ownSchema(options?.schema), types }
+  return { meta: ownMetadata(meta), emptyTimeout, departureTimeout, schema: roomSchema(options?.schema), types }
 }
 
-function ownSchema(schema?: RoomSchema): RoomSchema | undefined {
-  if (schema === undefined) return
-  assertUsage(isRecord(schema), 'Room options.schema should be an object')
-  assertKnownOptions(schema, ['message', 'presence', 'meta'], 'Room schema')
-  const owned = { ...schema }
-  for (const [name, field] of Object.entries(owned)) {
-    if (field !== undefined) assertSchema(field, `Room schema.${name}`)
-  }
-  return owned
+function roomSchema(schema?: RoomSchema) {
+  return ownSchema(schema, 'Room', ['message', 'presence', 'meta'])
 }
 
 /** Room's statics, each loading Room's server code on its first call; `allow`, which only
