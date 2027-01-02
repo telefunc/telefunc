@@ -20,6 +20,9 @@ type Owner = {
   metaOf: (me: string) => ParticipantMeta | undefined
 }
 
+/** What is checked together goes to everyone as one message, which has to fit any backend. */
+const CHECKED_TOGETHER_MAX_BYTES = 1024 * 1024
+
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
 class ConnectedPage {
   /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
@@ -29,6 +32,7 @@ class ConnectedPage {
   private sending: Promise<void> = Promise.resolve()
   /** The messages that wait for the next run of the `edit` rule. */
   private undecided: Uint8Array[] = []
+  private undecidedBytes = 0
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
@@ -63,9 +67,14 @@ class ConnectedPage {
       })
       return this.decided
     }
-    const messages = this.undecided
-    messages.push(message)
-    if (messages.length > 1) return this.decided
+    this.undecidedBytes += message.byteLength
+    if (this.undecided.length > 0 && this.undecidedBytes <= CHECKED_TOGETHER_MAX_BYTES) {
+      this.undecided.push(message)
+      return this.decided
+    }
+    const messages = [message]
+    this.undecided = messages
+    this.undecidedBytes = message.byteLength
     const applied = this.decided.then(() => this.decide(messages, edit))
     this.decided = applied.catch(() => {})
     return applied
