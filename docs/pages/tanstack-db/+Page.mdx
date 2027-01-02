@@ -24,6 +24,7 @@ export const todos = createCollection(
     getKey: (todo) => todo.id,
     onInsert: async ({ transaction, collection }) => {
       await onNewTodo(transaction.mutations[0].modified) // [!code highlight]
+      // Until the list has it, the to-do stays as added
       await collection.utils.refetch()
     },
   }),
