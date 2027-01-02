@@ -85,7 +85,8 @@ class FunctionReader {
     const others = members.filter((member) => member !== indexed)
     if (indexed.isSubstitutionType()) indexed = await indexed.getBaseType()
     if (!indexed.isIndexedAccessType()) return
-    const index = await indexed.getIndexType()
+    let index = await indexed.getIndexType()
+    if (index.isSubstitutionType()) index = await index.getBaseType()
     if (!index.isTypeParameter()) return
     const key = keys.indexOf(index.id)
     if (key < 0 || key !== keys.lastIndexOf(index.id)) return
@@ -97,13 +98,16 @@ class FunctionReader {
       names.add(String(member.value))
     }
     const object = await indexed.getObjectType()
+    if (object.isTypeParameter()) return
     const { checker } = this.program
     const properties = await checker.getPropertiesOfType(object)
     const fields = properties.filter((property) => names.has(property.name))
     if (fields.length !== names.size) return
     this.found.addFiles(fields)
-    const types = await checker.getTypeOfSymbol(fields)
-    const otherRefs = await Promise.all(others.map((other) => this.found.add(other, at)))
+    const [types, otherRefs] = await Promise.all([
+      checker.getTypeOfSymbol(fields),
+      Promise.all(others.map((other) => this.found.add(other, at))),
+    ])
     if (optional) otherRefs.push('undefined')
     const refs = fields.map(async ({ name }, i): Promise<[string, Ref]> => {
       const ref = await this.found.add(getAt(types, i), at)
