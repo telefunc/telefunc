@@ -1,7 +1,7 @@
 export { RoomChecks }
 
 import { isShieldValidationError, type ValueShield } from 'telefunc'
-import { assertSchema, checkSchema, isPromise, mapMaybePromise, markHandled } from 'telefunc/__internal'
+import { assertSchema, checkSchema, isPromise, handleCallbackBug, mapMaybePromise } from 'telefunc/__internal'
 import { freezeMeta } from '../shared/freezeMeta.js'
 import { assertKnownOptions, isRecord, ownMetadata } from '../shared/arguments.js'
 import type { ParticipantMeta, PresenceState, RoomSchema } from '../types.js'
@@ -64,7 +64,7 @@ class RoomChecks {
       if (this.schema.presence) {
         const parsed = checkSchema(this.schema.presence, state, 'participant presence')
         if (isPromise(parsed)) {
-          void markHandled(parsed)
+          void parsed.catch(handleCallbackBug)
           assertUsage(false, 'Room schema.presence must validate synchronously')
         }
         assertUsage(isRecord(parsed), 'Room schema.presence should return an object')
