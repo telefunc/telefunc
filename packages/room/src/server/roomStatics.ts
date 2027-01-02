@@ -2,7 +2,7 @@ export { roomStatics }
 export type { ParticipantInfo }
 
 import { assert, assertUsage } from '../utils/assert.js'
-import { BackendError, NotRunError, isObject, isPromise } from 'telefunc/__internal'
+import { BackendError, NotRunError, isObject } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { DIRECTORY_PAGE_SIZE, type DirectoryEntry, type RoomHead } from '../backend/contract.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -376,11 +376,14 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 async function publishToRoom(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
   const id = roomIdOf(room)
   if (ServerRoom.isServerRoom(room)) {
-    const { checks } = ServerRoom.handleOf(room)
-    if (checks.schema.message) data = ownMessage(data)
+    const { checks, writes } = ServerRoom.handleOf(room)
+    if (checks.schema.message) return writes.publishAsRoom(checks, ownMessage(data), sendRoomData)
     data = checks.message(data)
-    if (isPromise(data)) data = await data
   }
+  return sendRoomData(id, data)
+}
+
+async function sendRoomData(id: string, data: unknown): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   const store = getRoomPlane().call()
   const step = () => requireRoom(store, id)
