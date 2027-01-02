@@ -276,6 +276,8 @@ await Room.send(roomId, { identity: winnerId }, { text: 'You won!' })
 
 The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`.
 
+For what only your server may send, such as live prices, return the room without joining it. The page can listen, and can't write.
+
 ## Remove someone
 
 ```ts ts-only
