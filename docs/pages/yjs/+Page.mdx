@@ -34,6 +34,8 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
+A room can hold several documents, each with its own `name`, such as the texts of the cards on a <Link href="/demos/kanban#the-text">board</Link>.
+
 ## 3. Edit it on your page
 
 To edit the returned `Y.Doc` with CodeMirror:
@@ -198,57 +200,6 @@ If it returns `false`, the page undoes the change:
 
 doc.onError(() => toast('Your last changes were undone'))
 ```
-
-## Several documents in one app{#choose-your-rooms-and-documents}
-
-Put people who should see each other in one room. Give each item that you save or protect separately its own document in that room:
-
-| You build | Room | Documents |
-|---|---|---|
-| A text editor | One per text: `doc:42` | `text` |
-| A board with a text on each card | One per board: `board:7` | One per card: `card:41`, `card:42` |
-| A code editor with several files | One per project: `project:7` | One for all files: `files` |
-
-For the board, open each card in the board's room:
-
-```ts ts-only
-// Board.telefunc.ts
-// Environment: server
-
-import { Room } from '@telefunc/room'
-import { Doc } from '@telefunc/yjs'
-import { Abort } from 'telefunc'
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onOpenCard(cardId: string) {
-  const user = getSignedInUser()
-  const card = await db.cards.get(cardId)
-  if (!card || !(await canOpen(user, card.boardId))) throw Abort()
-  const room = await Room.getOrCreate(`board:${card.boardId}`)
-  const doc = await Doc.open({
-    room,
-    name: `card:${cardId}`,
-    load: () => db.cards.getBytes(cardId),
-    save: (bytes) => db.cards.updateBytes(cardId, bytes),
-  })
-  Doc.allow(doc, { edit: await canEdit(user, card.boardId) })
-  return { doc }
-}
-```
-
-```ts
-// Board.ts
-// Environment: client
-
-import { close } from 'telefunc/client'
-import { onOpenCard } from './Board.telefunc'
-
-const { doc } = await onOpenCard('42')
-showEditor(doc)
-onCloseCard(() => close(doc)) // Stay on the board
-```
-
-For several files in one document, give each its own text: `doc.getText('main.ts')`.
 
 ## Close a document
 

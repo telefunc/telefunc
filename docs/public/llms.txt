@@ -13,6 +13,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 
 ## Live data and collaboration
 
+- /realtime — which to use for live queries, rooms, documents, streams, broadcasts and channels
 - /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
 - /room — chat, public chat, who is online, cursors, Room.allow(), Room.getOrCreate() with a Zod schema, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
 - /room-host — multiplayer game loop, bots, Room.host(), failover
@@ -39,6 +40,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /rxjs — Observable, Subject, Angular signals
 - /ssr — server-side rendering, initial data, live queries, prerendering
 - /database — read and write with Prisma, Drizzle or Kysely
+- /tanstack-query — useQuery(), watch(), arguments, infinite queries, server rendering
 
 ## Users, inputs and errors
 

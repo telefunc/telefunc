@@ -32,21 +32,6 @@ test('refuses someone who is signed out', async () => {
 })
 ```
 
-## Test a component{#component}
-
-With Vitest you can give your component a fixed answer:
-
-```ts
-// TodoList.test.ts
-// Environment: client
-
-import { vi } from 'vitest'
-
-vi.mock('./TodoList.telefunc', () => ({
-  onLoad: async () => [{ id: 1, text: 'Buy milk' }],
-}))
-```
-
 ## Test a connection{#channels-and-the-wire-protocol}
 
 You can test who may open a <Link href="/channel">channel</Link> by calling the telefunction directly.

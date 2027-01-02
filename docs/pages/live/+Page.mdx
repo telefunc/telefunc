@@ -330,58 +330,6 @@ todos.onClose((err) => { // [!code highlight]
 })
 ```
 
-## Search and filter{#filter}
-
-Pass what the user picks as an argument. Here, a search field:
-
-:::Choice{#Prisma}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-export async function onSearch(text: string) {
-  const found = Todo.where((todo) => todo.text.like(`%${text}%`))
-  return await found.limit(20).all().live()
-}
-```
-:::
-
-:::Choice{#Drizzle}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-export async function onSearch(text: string) {
-  const isFound = like(todos.text, `%${text}%`)
-  return await db.select().from(todos).where(isFound).limit(20).live()
-}
-```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-export async function onSearch(text: string) {
-  const found = db.selectFrom('todos').where('text', 'like', `%${text}%`)
-  return await found.selectAll().limit(20).execute().live()
-}
-```
-:::
-
-```ts
-// Search.tsx
-// Environment: client
-
-const { data: found } = useQuery({
-  queryKey: ['search', text],
-  queryFn: watch(onSearch, text), // [!code highlight]
-})
-```
-
-Without TanStack Query, call `onSearch()` again with the new text, and <Link href="/close">`close()`</Link> the query before it.
-
 ## Combine queries{#derived-values}
 
 Return several live queries as one with `derived()`. The page updates when either of them changes, and gets what you choose:

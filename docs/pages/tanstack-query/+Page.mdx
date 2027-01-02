@@ -70,29 +70,6 @@ const { data, fetchNextPage } = useInfiniteQuery({
 })
 ```
 
-## Show a change at once{#optimistic}
-
-Show the new to-do right away. Once the call ends, the list loads again, with what your server saved:
-
-```ts
-// TodoList.tsx
-// Environment: client
-
-const queryClient = useQueryClient()
-const queryKey = ['todos']
-const { mutate: addTodo } = useMutation({
-  mutationFn: (text: string) => onNewTodo(text),
-  onMutate: async (text) => {
-    await queryClient.cancelQueries({ queryKey })
-    queryClient.setQueryData<Todo[]>(queryKey, (todos = []) => [
-      ...todos,
-      { id: 0, text },
-    ])
-  },
-  onSettled: () => queryClient.invalidateQueries({ queryKey }),
-})
-```
-
 ## Render it on the server{#ssr}
 
 See <Link href="/ssr#live-queries">live queries with server rendering</Link>.
