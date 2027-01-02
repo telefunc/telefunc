@@ -273,9 +273,10 @@ function Close() {
         id="test-close-passed-fn-onclose"
         onClick={async () => {
           setResult('')
-          const res = await onClosePassedFnOnClose(() => {})
+          const call = onClosePassedFnOnClose(() => {})
+          await call
           // Telefunc returned — the request-side channel backing the callback is still open
-          pendingPassedFnRef.current = res
+          pendingPassedFnRef.current = call
           setResult(JSON.stringify({ method: 'close(passed-fn-onclose)', phase: 'returned' }))
         }}
       >
@@ -284,14 +285,14 @@ function Close() {
       <button
         id="test-close-passed-fn-close-now"
         onClick={async () => {
-          const res = pendingPassedFnRef.current
-          if (!res) return
+          const call = pendingPassedFnRef.current
+          if (!call) return
           pendingPassedFnRef.current = null
-          await close(res)
+          await close(call)
           setResult(JSON.stringify({ method: 'close(passed-fn-onclose)', phase: 'closed' }))
         }}
       >
-        Close passed fn result
+        Close the call with the passed fn
       </button>
 
       <h2>Passed function GC cleanup</h2>

@@ -55,14 +55,18 @@ async function close(value: object): Promise<void> {
   await closeAll(closables)
 }
 
-async function closeCall(call: Promise<unknown>): Promise<void> {
+/** `closeSent` closes what the page sent with the call, such as a callback. */
+async function closeCall(call: Promise<unknown>, closeSent: CloseHandler[]): Promise<void> {
   // Awaiting the call reports its error.
   const value = await call.catch(() => {})
-  await closeAll(closablesIn(value))
+  await Promise.all([closeAll(closablesIn(value)), runAll(closeSent)])
 }
 
 async function closeAll(closables: Closable[]): Promise<void> {
-  const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
+  await runAll(closables.flatMap((closable) => closable[CLOSE_HANDLERS]))
+}
+
+async function runAll(handlers: CloseHandler[]): Promise<void> {
   await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
 
