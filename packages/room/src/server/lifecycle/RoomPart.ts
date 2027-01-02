@@ -73,13 +73,17 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     await closePart(getRoomPlane().call(), this.replica.incarnation, this.name)
   }
 
-  async requestSave(): Promise<void> {
+  get hostClaim(): string | undefined {
+    return this.record?.holder?.claim
+  }
+
+  async requestSave(claim: string): Promise<boolean> {
     try {
-      const isSaved = await confirmSave(getRoomPlane().call(), this.replica.incarnation, this.name, this.closes)
-      if (!isSaved) throw new Error(`The host didn't confirm that it saved "${this.name}"`)
+      return await confirmSave(getRoomPlane().call(), this.replica.incarnation, this.name, this.closes, claim)
     } catch (error) {
       // Room.close() waits for the parts before it closes the room.
       if (!isRoomError(error) || error.code !== 'ROOM_CLOSED') throw error
+      return true
     }
   }
 
