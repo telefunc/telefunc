@@ -38,7 +38,7 @@ async function readCalls(file: string, code: string, program: Program, reader: T
     if (!result) return
     const type = await marked(result)
     if (!type) return
-    const ref = await reader.found.add(type, { position: 'opening', stopsBuild: false, path: [] })
+    const ref = await reader.found.add(type, { position: 'returned', stopsBuild: false, path: [] })
     // In box?.room.join(), wrapping box?.room would end the chain before .join().
     let optionalDot
     if (isOptionalChain(expression) && !method.questionDotToken) {

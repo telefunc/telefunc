@@ -145,9 +145,8 @@ class RoomWrites {
         const sender = this.memberSender(id)
         const proposed = metaAfter(sender.meta, write)
         const checked = await member.checks.meta(proposed)
-        // A schema can change keys outside the patch. The member's next write waits for this one.
-        if (member.checks.schema.meta) write = { replace: checked }
-        else if (checked !== proposed) write = declaredOnly(write, checked)
+        // A schema or a change of union member can remove fields outside the patch.
+        if (member.checks.schema.meta || checked !== proposed) write = { replace: checked }
         if (rule) await rule(sender, metaAfter(sender.meta, write))
       }
       admitted()
@@ -489,17 +488,6 @@ function dmAckFrame(store: RoomStore, lane: LaneId, envelope: RoomDmAckEnvelope)
     }
     return encodeRoomRecord(overflow)
   }
-}
-
-/** `write` without the fields that the room's type doesn't declare. `checked` is the whole meta after it, without them. */
-function declaredOnly(write: MemberMetaWrite, checked: ParticipantMeta): MemberMetaWrite {
-  if (hasKey(write, 'replace')) return { replace: checked }
-  const merge: ParticipantMeta = {}
-  for (const [key, value] of Object.entries(write.merge)) {
-    if (value === undefined) merge[key] = undefined
-    else if (Object.hasOwn(checked, key)) merge[key] = checked[key]
-  }
-  return { merge }
 }
 
 async function runAfterHook(hook: () => unknown): Promise<void> {
