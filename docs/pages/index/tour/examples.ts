@@ -112,8 +112,8 @@ live.onChange(() => show(live.data))`,
     },
     server: {
       code: `export async function onLoad() {
-  const filter = eq(orders.day, today)
-  return db.$count(orders, filter).live()
+  const count = db.$count(orders, eq(orders.day, today))
+  return await count.live()
 }`,
       lights: [starts, [2, 1.35, 1.6], [2, 2.85, 3.1], [2, 4.35, 4.6]],
     },
@@ -123,23 +123,22 @@ live.onChange(() => show(live.data))`,
     name: 'Rooms',
     outcome: 'Leo, Ben and Mia are in the room. Mia asks “Ready to ship?”, and Ben answers “Ship it!”',
     browser: {
-      code: `import { onJoinChat } from './App.telefunc'
+      code: `import { onChat } from './App.telefunc'
 
-const { room, me } = await onJoinChat()
+const { room, me } = await onChat()
 showPeople(room.getParticipants())
 room.subscribe(showMessage)
 await me.publish({ text: 'Ship it!' })`,
       lights: [calls, [3, 1.85, 2.2], [4, 3.15, 3.4], [5, 4.2, 4.5]],
     },
     server: {
-      code: `export async function onJoinChat() {
-  const { id, name } = getSignedInUser()
-  const room = await Room.getOrCreate('chat')
+      code: `export async function onChat() {
+  const room = await Room.getOrCreate(id)
   Room.allow(room, { publish: true })
-  const me = { identity: id, meta: { name } }
-  return { room, me: await room.join(me) }
+  const me = await room.join({ meta: { name: user.name } })
+  return { room, me }
 }`,
-      lights: [starts, [5, 1.3, 1.7]],
+      lights: [starts, [3, 1.3, 1.5], [4, 1.5, 1.7]],
     },
     signals: travel([fromServer(members.at), fromServer(messages[0].at, 0.3), fromBrowser(messages[1].at, 0.7)]),
   },
@@ -149,15 +148,15 @@ await me.publish({ text: 'Ship it!' })`,
     browser: {
       code: `import { onEdit } from './App.telefunc'
 
-const { doc } = await onEdit('text')
+const { doc } = await onEdit()
 const text = doc.getText('notes')
 text.observe(() => show(text.toString()))
 text.insert(text.length, 'noon')`,
       lights: [calls, [5, hour.from, hour.to], [4, day.from + TRAVEL, day.to + TRAVEL]],
     },
     server: {
-      code: `export async function onEdit(name: string) {
-  const room = await Room.getOrCreate('demo')
+      code: `export async function onEdit() {
+  const room = await Room.getOrCreate(id)
   const doc = await Doc.open({ room, name })
   Doc.allow(doc, { edit: true })
   return { doc }
@@ -226,22 +225,21 @@ channel.listenBinary(play)`,
     name: 'Files',
     outcome: 'The progress of beach.jpg goes up to 100%, then it’s saved.',
     browser: {
-      code: `import * as api from './App.telefunc'
+      code: `import { onUpload } from './App.telefunc'
 
-const name = await api.onUploadWithProgress(
-  await pickFile(), showProgress
-)
+const file = await pickFile()
+const name = await onUpload(file, showSent)
 show(\`Saved \${name}\`)`,
       lights: [
-        [2, CALL - 0.3, upload.to],
-        [5, upload.saved + TRAVEL, upload.saved + 0.5],
+        [3, CALL - 0.3, upload.to],
+        [4, upload.saved + TRAVEL, upload.saved + 0.5],
       ],
     },
     server: {
-      code: `export async function onUploadWithProgress(
-  file: File, onProgress: (n: number) => void
+      code: `export async function onUpload(
+  file: File, onSent: (bytes: number) => void
 ) {
-  await save(file, onProgress)
+  await save(file, onSent)
   return file.name
 }`,
       lights: [starts, [3, upload.from, upload.to], [4, upload.saved - 0.2, upload.saved]],

@@ -12,8 +12,8 @@ Keep your Zod schemas and database functions.
 | `.input(z.string())` | `shield(z.string(), …)` without a plugin |
 | `ctx` | <Link href="/getContext">`getContext()`</Link> |
 | `protectedProcedure` | A function you call first |
-| Refuse access | <Link href="/Abort">`throw Abort()`</Link> |
-| Show a form error | <Link href="/validation#your-own-rules">Return it</Link> |
+| `throw new TRPCError({ code: 'FORBIDDEN' })` | <Link href="/Abort">`throw Abort()`</Link> |
+| `throw new TRPCError({ code: 'BAD_REQUEST', message })` | <Link href="/validation#your-own-rules">`return { error: message }`</Link> |
 | `.subscription()` | A <Link href="/live">live query</Link> for rows, an <Link href="/stream#async-generator">async generator</Link> for a finite stream |
 
 </div>

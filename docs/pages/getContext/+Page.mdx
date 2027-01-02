@@ -42,15 +42,46 @@ For a <Link href="/provideTelefuncContext#for-one-call">direct call on your serv
 
 ## `close()`
 
-`getContext().close()` returns a promise that resolves once everything has closed. Wait for it only after the telefunction has returned.
+Closes everything the telefunction returned to this page, at any time:
+
+```ts ts-only
+// Auction.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+import { Room } from '@telefunc/room'
+
+export async function onOpenAuction(auctionId: string) {
+  const { close, onClose } = getContext()
+  const room = await Room.get(auctionId)
+  if (!room) return null // The auction ended
+  const stopWatching = onAuctionEnd(auctionId, () => close()) // [!code highlight]
+  onClose(stopWatching)
+  return { room }
+}
+```
+
+It returns a promise that resolves once everything has closed. Wait for it only after the telefunction has returned.
 
 The page still receives pending promises and files. Its `room.onClose()` callback gets `null`. Other pages stay connected.
 
 ## `abort()`
 
-`getContext().abort(value?)` ends this call with an <Link href="/Abort">`Abort`</Link>. The page's `onClose(err)` callbacks get the value in `err.abortValue`.
+Ends this call with an <Link href="/Abort">`Abort`</Link>, from anywhere on your server:
+
+```ts ts-only
+// Auction.telefunc.ts
+// Environment: server
+
+// Inside onOpenAuction()
+const user = getSignedInUser()
+const { abort, onClose } = getContext()
+onClose(onBan(user.id, () => abort('banned'))) // [!code highlight]
+```
+
+The page's `onClose(err)` callbacks get `'banned'` in `err.abortValue`.
 
 ## See also
 
-- <Link href="/permissions#take-access-away">Take access away</Link>
+- <Link href="/yjs#control-who-can-edit">Take access to a document away</Link>
 - <Link href="/Telefunc" />

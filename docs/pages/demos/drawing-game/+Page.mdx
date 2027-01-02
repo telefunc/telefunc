@@ -22,18 +22,18 @@ A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a
 // src/Game.telefunc.ts
 // Environment: server
 
-async function joinGame(gameId: string, identity: string) {
-  const room: GameRoom = await Room.getOrCreate(gameId, { departureTimeout: KEEP_MS, tail: true })
+export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
+  const room: GameRoom = await Room.getOrCreate(gameId)
   const host = await Room.host(room, Game.run) // [!code highlight]
-  const mayAsk = allowPerSecond(LIMITS.requestsPerSecond)
+  const isArtist = (id: string | null) => host.meta.phase === 'drawing' && host.meta.artist === id
   Room.allow(room, {
-    /* ... */
-    send: (_from, to, request) =>
-      to.id === host.id && Request.safeParse(request).success && mayAsk(),
+    publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success,
+    presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
+    send: (from, to) => to.id === host.id,
   })
-  const me = await room.join({ identity, selfDelivery: false })
+  const me = await room.join({ identity: await playerId(visitorKey) })
   return { room, me, host }
-}
+})
 ```
 
 Only the artist can draw. The host checks each guess in private and sends the word to whoever got it right.
@@ -52,21 +52,22 @@ class Game {
   }
 
   private constructor(room: GameRoom, host: GameHost) {
-    /* ... */
+    this.room = room
+    this.host = host
+    this.state = { ...NEW_GAME, ...host.meta }
     host.listen((message, { from }) => this.answer(from?.identity, message))
-    /* ... */
   }
 
-  private tell({ id }: Player, secret: Secret) {
-    if (id !== COMPUTER) this.send(Room.send(this.room.id, { identity: id }, secret))
+  private async draw(artist: Player, word: string) {
+    await Room.send(this.room.id, { identity: artist.id }, { turn: this.state.turn, word })
+    await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint: hide(word, 0) })
   }
-  /* ... */
 }
 ```
 
 <Link href="/room-host">`Room.host()`</Link> runs this on one server at a time. If that server stops, another one goes on from `host.meta`, so the scores are kept.
 
-Shortened excerpts from <RepoLink path="/examples/drawing-game" />.
+Simplified from <RepoLink path="/examples/drawing-game" />.
 
 ## Run it yourself
 
@@ -83,4 +84,4 @@ Open `http://localhost:3000`, press **Share**, and open the link in a second tab
 
 ## See also
 
-- <Link href="/room-host#when-a-server-stops">When a server stops</Link>
+- <Link href="/room-host#when-a-server-stops" />
