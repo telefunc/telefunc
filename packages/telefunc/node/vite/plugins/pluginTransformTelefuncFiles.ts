@@ -11,6 +11,7 @@ import {
   transformTelefuncFileServerSide,
 } from '../../shared/transformer/transformTelefuncFileServerSide.js'
 import { assert } from '../../../utils/assert.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { setRootFromVite } from '../../server/serverConfig.js'
 
@@ -67,6 +68,18 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           const prepared = this.getModuleInfo(id)?.meta.telefunc
           return transformTelefuncFileServerSide(code, id, { root, isDev, prepared })
         },
+      },
+      perEnvironmentWatchChangeDuringDev: true,
+      // Vite keeps what it made of a file when code that it imports changes, but the types can have changed too.
+      watchChange(id) {
+        const { environment } = this
+        if (environment.mode !== 'dev') return
+        const { moduleGraph } = environment
+        for (const { importers } of moduleGraph.getModulesByFile(id) ?? []) {
+          for (const importer of importers) {
+            if (importer.id && isTelefuncFilePath(importer.id)) moduleGraph.invalidateModule(importer)
+          }
+        }
       },
       // The end of a build, or of the development server
       async closeBundle() {
