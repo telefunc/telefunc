@@ -34,7 +34,7 @@ class RoomChecks {
 
   async meta(meta: ParticipantMeta): Promise<ParticipantMeta> {
     if (this.schema.meta) {
-      const parsed = await checkSchema(this.schema.meta, meta, 'participant metadata')
+      const parsed = await checkSchema(this.schema.meta, ownDelivered(meta), 'participant metadata')
       assertUsage(isRecord(parsed), 'Room schema.meta should return an object')
       meta = ownMetadata(parsed)
     }
@@ -45,7 +45,7 @@ class RoomChecks {
   presence(state: PresenceState): PresenceState | undefined {
     try {
       if (this.schema.presence) {
-        const parsed = checkSchema(this.schema.presence, state, 'participant presence')
+        const parsed = checkSchema(this.schema.presence, ownDelivered(state), 'participant presence')
         if (isPromise(parsed)) {
           void parsed.catch(handleCallbackBug)
           assertUsage(false, 'Room schema.presence must validate synchronously')
