@@ -297,7 +297,8 @@ type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
   type Member = { name: string; id?: string }
-  const room = await Room.create<{ topic: string }, Member, ChatMsg, { x: number }>(roomId, {
+  type Profile = Member & Record<string, unknown>
+  const room = await Room.create<{ topic: string }, Profile, ChatMsg, { x: number }>(roomId, {
     meta: { topic: 'typed' },
   })
   allowAll(room)
@@ -305,7 +306,7 @@ async function onCreateTypedRoom(roomId: string) {
   await Room.updateMeta(room, { topic: 'first' })
   await Room.updateMeta(room, { topic: 'second' })
   const roomMetaRefused = await Room.updateMeta(room, { topic: undefined }).then(() => false, isShieldValidationError)
-  const guest: LocalParticipant<Member> = await room.join({ meta: user })
+  const guest: LocalParticipant<Member & { score?: number }> = await room.join({ meta: user })
   return { room, guest, roomMetaRefused }
 }
 

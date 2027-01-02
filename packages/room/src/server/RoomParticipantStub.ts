@@ -79,7 +79,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   constructor({ room, participant, end, shield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
-    this.checks = participant.checks.withFallback(shield)
+    this.checks = participant.checks.withTypes(shield)
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))

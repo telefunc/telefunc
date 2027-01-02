@@ -18,11 +18,11 @@ class RoomChecks {
     private readonly metaTypes: ValueShield | null = types ?? null,
   ) {}
 
-  withFallback(types?: ValueShield): RoomChecks {
+  withTypes(types?: ValueShield): RoomChecks {
     if (!types) return this
-    const combined = this.types?.withFallback(types) ?? types
+    const combined = this.types?.followedBy(types) ?? types
     let metaTypes = combined
-    if (this.metaTypes !== this.types) metaTypes = this.metaTypes?.withFallback(types) ?? types
+    if (this.metaTypes !== this.types) metaTypes = this.metaTypes?.followedBy(types) ?? types
     return new RoomChecks(this.schema, combined, metaTypes)
   }
 
