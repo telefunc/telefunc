@@ -286,11 +286,11 @@ async function onGetOrCreateRoomTail(roomId: string) {
 type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
-  const room = await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+  type Member = { name: string; id?: string }
+  const room = await Room.create<{ topic: string }, Member, ChatMsg, { x: number }>(roomId, {
     meta: { topic: 'typed' },
   })
   allowAll(room)
-  // As TypeScript allows, it has a field that the type doesn't declare
   const user = { name: 'Guest', id: 'u1' }
   return { room, guest: await room.join({ meta: user }) }
 }
