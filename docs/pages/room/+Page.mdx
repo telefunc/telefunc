@@ -22,9 +22,9 @@ import { Abort } from 'telefunc'
 import { Room, type RoomMeta } from '@telefunc/room'
 import { getSignedInUser } from './getSignedInUser'
 
-type Member = { name: string; status?: string }
-type Message = { text: string }
-type Presence = { isTyping?: boolean; cursor?: { x: number; y: number } }
+export type Member = { name: string; status?: string }
+export type Message = { text: string }
+export type Presence = { isTyping?: boolean; cursor?: { x: number; y: number } }
 
 export async function onJoinChat(roomId: string) {
   const user = getSignedInUser()
@@ -35,6 +35,8 @@ export async function onJoinChat(roomId: string) {
   return { room, me }
 }
 ```
+
+`Room.allow()` says <Link href="#room-allow">what this page may do</Link>: here, send messages and show that somebody is typing.
 
 ## 3. Chat on your page{#3-join-it-from-your-page}
 
@@ -49,7 +51,7 @@ room.subscribe(({ text }, { from }) => showMessage(from?.meta.name, text))
 sendButton.onclick = () => me.publish({ text: input.value })
 ```
 
-Everyone in the room gets the message, and you too.
+Everyone in the room gets the message, including you.
 
 ## Show who's here
 
@@ -61,7 +63,17 @@ showPeople(room.snapshot().participants)
 room.onChange(({ participants }) => showPeople(participants))
 ```
 
-In React, use `useSyncExternalStore(room.onChange, room.snapshot)`. Someone who reconnects stays in the list with `isConnected: false`, so you can dim them.
+In React, use `useSyncExternalStore(room.onChange, room.snapshot)`. While someone reconnects, they stay in the list with `isConnected: false`, so you can dim them.
+
+To greet someone, or to say that they left:
+
+```ts
+// Chat.ts
+// Environment: client
+
+room.onJoin((person) => showNotice(`${person.meta.name} is here`))
+room.onLeave((person) => showNotice(`${person.meta.name} left`))
+```
 
 ## Show who's typing, and everyone's cursor{#show-everyones-cursor}
 
@@ -73,6 +85,7 @@ Use presence for what changes all the time:
 
 input.oninput = () => me.updatePresence({ isTyping: input.value !== '' })
 onPointerMove((x, y) => me.updatePresence({ cursor: { x, y } }))
+onPointerLeave(() => me.updatePresence({ cursor: undefined }))
 
 room.onPresence((people) => {
   const others = people.filter(({ participant }) => participant.id !== me.id)
@@ -81,6 +94,250 @@ room.onPresence((people) => {
 ```
 
 You can call it on every move. The room sends the latest position about 30 times a second.
+
+In React, subscribe inside each `Cursor`, so that only the one that moves renders again:
+
+```tsx
+// Cursor.tsx
+// Environment: client
+
+import type { RemoteParticipant } from '@telefunc/room'
+import { useEffect, useState } from 'react'
+import type { Member, Message, Presence } from './Chat.telefunc'
+
+type Person = RemoteParticipant<Member, Message, Presence>
+
+function Cursor({ person }: { person: Person }) {
+  const [presence, setPresence] = useState<Presence | null>(null)
+  useEffect(() => person.onPresence(setPresence), [person]) // [!code highlight]
+  if (!presence?.cursor) return null
+  const { x, y } = presence.cursor
+  return <Arrow x={x} y={y} name={person.meta.name} />
+}
+```
+
+## Change your status{#meta}
+
+Add `meta: true` to `Room.allow()`, and the page can change what you gave it in `join()`:
+
+```ts
+// Chat.ts
+// Environment: client
+
+await me.updateMeta({ status: 'away' }) // undefined removes a field
+await me.setMeta({ name: 'Alice' }) // Replaces all of it
+```
+
+The room has a `meta` too, such as its topic. Change it on your server with `Room.updateMeta(roomId, { topic: 'Launch day' })`, and read `room.meta` on the page.
+
+## Control who can do what{#control-who-can-join-and-post}
+
+### Who gets in{#who-gets-in}
+
+A page that gets the room can read its messages. That's why `onJoinChat()` calls `canRead()` before it returns the room.
+
+### What they may do{#room-allow}
+
+`Room.allow()` lists what their page may do. Allow an action with `true`, or decide each time with a function:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+// Inside onJoinChat()
+const friends = await db.friends.of(user.id)
+Room.allow(room, {
+  publish: (_from, message) => !isSpam(message),
+  send: (_from, to) => friends.some((friend) => friend.id === to.identity),
+  presence: true,
+})
+```
+
+| Rule | Lets the page | Your function gets |
+|---|---|---|
+| `publish` | Send a message to everyone: `me.publish()` | `(from, message, { track })` |
+| `send` | Send a <Link href="#send-a-private-message">private message</Link>: `me.send()` | `(from, to, message)` |
+| `presence` | Show a cursor, or that somebody is typing: `me.updatePresence()` | `(from, presence)` |
+| `meta` | Change its name or status: `me.updateMeta()` | `(from, meta)` |
+| `join` | Join by itself, when your server <Link href="#without-signing-in">doesn't join for it</Link>: `room.join()` | `(member)` |
+
+What you leave out, only your server can do. Here, nobody can take another name, because `join` and `meta` aren't in the list.
+
+Return `false` to refuse one call, and the page gets a <Link href="/errors#roomerror">`RoomError`</Link>. `throw Abort('banned')` closes <Link href="/Abort#close-everything">everything</Link> that the telefunction returned to the page. Load what a rule needs once, as with `friends` here, because the rule runs for each message.
+
+<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `meta`.</Warning>
+
+### Rules for messages{#schema}
+
+Telefunc <Link href="/validation">checks each message</Link> against your types. For rules of your own, such as a length, pass a schema in place of the type:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+import { z } from 'zod'
+
+const Message = z.object({
+  text: z.string().trim().min(1, 'Write something first.').max(500),
+})
+
+// Inside onJoinChat()
+const room = await Room.getOrCreate(roomId, { schema: { message: Message } })
+```
+
+```ts
+// Chat.ts
+// Environment: client
+
+import { ShieldValidationError } from 'telefunc/client'
+
+try {
+  await me.publish({ text: input.value })
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  showError(err.issues[0].message) // Write something first.
+}
+```
+
+### Change rights while they're connected{#change-rights}
+
+Let a rule look at the room's `meta`, and change that from any telefunction. Here, a moderator of a talk decides who may speak:
+
+```ts ts-only
+// Talk.telefunc.ts
+// Environment: server
+
+type Talk = { speakers: string[] }
+
+export async function onJoinTalk(talkId: string) {
+  const user = getSignedInUser()
+  const room = await Room.getOrCreate<Talk, Member, Message>(talkId, {
+    meta: { speakers: [] },
+  })
+  Room.allow(room, {
+    publish: () => room.meta.speakers.includes(user.id), // [!code highlight]
+  })
+  const me = await room.join({ identity: user.id, meta: { name: user.name } })
+  return { room, me }
+}
+
+export async function onLetSpeak(talkId: string, userId: string) {
+  const user = getSignedInUser()
+  if (!(await isModerator(user, talkId))) throw Abort()
+  await Room.updateMeta(talkId, { speakers: [userId] }) // [!code highlight]
+}
+```
+
+Every page sees `room.meta.speakers` in `room.onChange()`, so you can show who has the floor.
+
+### Remove someone{#remove-a-participant}
+
+```ts ts-only
+// Moderation.telefunc.ts
+// Environment: server
+
+export async function onRemove(roomId: string, userId: string) {
+  const user = getSignedInUser()
+  if (!(await isModerator(user, roomId))) throw Abort()
+  await db.bans.insert({ roomId, userId }) // Check it in canRead()
+  await Room.removeParticipant(roomId, {
+    identity: userId,
+    reason: 'Please be nice.',
+  })
+}
+```
+
+```ts
+// Chat.ts
+// Environment: client
+
+import { Abort } from 'telefunc/client'
+import { onRemove } from './Moderation.telefunc'
+
+// The moderator's page: `person` is one of the participants
+removeButton.onclick = () => {
+  if (person.identity) onRemove(room.id, person.identity)
+}
+
+// The page of the removed person
+me.onLeave((err) => {
+  if (err instanceof Abort) showBanner(err.abortValue) // Please be nice.
+})
+```
+
+With `{ identity }`, all tabs of this user leave. With `{ id: person.id }`, one of them does.
+
+### Without signing in{#without-signing-in}
+
+Allow `join` and `meta`, and let visitors choose a name on the page:
+
+```ts ts-only
+// Lobby.telefunc.ts
+// Environment: server
+
+export async function onOpenLobby() {
+  const room = await Room.getOrCreate<RoomMeta, Member, Message>('lobby')
+  Room.allow(room, { join: true, meta: true, publish: true })
+  return { room }
+}
+```
+
+```ts
+// Lobby.ts
+// Environment: client
+
+const { room } = await onOpenLobby()
+const me = await room.join({ meta: { name: nameInput.value } })
+```
+
+### One tab for each user{#unique}
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+// The newest tab stays. With 'reject', the first one stays and you get null.
+const me = await room.join({
+  identity: user.id,
+  meta: { name: user.name },
+  unique: 'replace', // [!code highlight]
+})
+```
+
+### After a message or a join{#after-hooks}
+
+Run a function on your server after someone joins or sends a message, for example to notify people who aren't here:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+// Inside onJoinChat()
+Room.allow(room, {
+  publish: true,
+  send: true,
+  onAfterJoin: (member) => db.visits.insert({ roomId, userId: member.identity }),
+  onAfterPublish: (from) => notifyFollowers(from.identity, roomId),
+  onAfterSend: (_from, to) => sendPush(to.identity, 'You have a new message.'),
+})
+```
+
+They also run when your server joins or sends a message as a participant.
+
+### Close the room for everyone{#close-a-room}
+
+```ts ts-only
+// Moderation.telefunc.ts
+// Environment: server
+
+export async function onCloseChat(roomId: string) {
+  const user = getSignedInUser()
+  if (!(await isModerator(user, roomId))) throw Abort()
+  await Room.close(roomId)
+}
+```
+
+Use `room.onClose()` to tell everyone that the chat has ended.
 
 ## Keep the chat history
 
@@ -112,7 +369,7 @@ const room = await Room.getOrCreate<RoomMeta, Member, Message, Presence>(roomId,
   tail: true, // [!code highlight]
 })
 Room.allow(room, { presence: true }) // Pages write with onSendMessage()
-const history = await db.messages.latest(roomId, 50)
+const history = await db.messages.latest(roomId, 50) // Oldest first
 const me = await room.join({ identity: user.id, meta: { name: user.name } })
 return { room, me, history }
 ```
@@ -125,7 +382,7 @@ Use the ID of each message to show it once:
 
 import { onJoinChat, onSendMessage } from './Chat.telefunc'
 
-const { room, history } = await onJoinChat('general')
+const { room, me, history } = await onJoinChat('general')
 const messages = new Map(history.map((message) => [message.id, message]))
 render(messages)
 room.subscribe((message) => render(messages.set(message.id, message)))
@@ -136,111 +393,9 @@ sendButton.onclick = async () => {
 }
 ```
 
-## Decide what people can do{#control-who-can-join-and-post}
+## Send a private message{#send-a-private-message}
 
-`Room.allow()` says what a page can do. Allow an action with `true`, or check each one:
-
-```ts ts-only
-// Chat.telefunc.ts
-// Environment: server
-
-// Inside onJoinChat()
-const friends = await db.friends.of(user.id)
-Room.allow(room, {
-  presence: true,
-  send: (_from, to) => friends.some((friend) => friend.id === to.identity),
-})
-```
-
-Pages can do what you allow. Your server can do everything.
-
-The `send` function runs for each message, so load what it needs before, as with `friends` here. Return `false` to refuse the message, or `throw Abort('banned')` to close <Link href="/Abort#close-everything">everything</Link> that the telefunction returned to the page.
-
-<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `meta`.</Warning>
-
-### Rules for messages{#schema}
-
-Telefunc <Link href="/validation">checks each message</Link> against your types. For rules of your own in a chat that pages write to with `me.publish()`, pass a schema in place of the type:
-
-```ts ts-only
-// Chat.telefunc.ts
-// Environment: server
-
-const Message = z.object({
-  text: z.string().trim().min(1, 'Write something first.').max(500),
-})
-
-// Inside onJoinChat()
-const room = await Room.getOrCreate(roomId, { schema: { message: Message } })
-```
-
-```ts
-// Chat.ts
-// Environment: client
-
-import { ShieldValidationError } from 'telefunc/client'
-
-try {
-  await me.publish({ text: input.value })
-} catch (err) {
-  if (!(err instanceof ShieldValidationError)) throw err
-  showError(err.issues[0].message) // Write something first.
-}
-```
-
-### One tab for each user{#unique}
-
-```ts ts-only
-// Chat.telefunc.ts
-// Environment: server
-
-// The newest tab stays. With 'reject', the first one stays and you get null.
-const me = await room.join({
-  identity: user.id,
-  meta: { name: user.name },
-  unique: 'replace', // [!code highlight]
-})
-```
-
-### Without signing in
-
-Allow `join` and `meta`, and let visitors choose a name on the page:
-
-```ts ts-only
-// Lobby.telefunc.ts
-// Environment: server
-
-export async function onOpenLobby() {
-  const room = await Room.getOrCreate<RoomMeta, Member, Message>('lobby')
-  Room.allow(room, { join: true, meta: true, publish: true })
-  return { room }
-}
-```
-
-```ts
-// Lobby.ts
-// Environment: client
-
-const { room } = await onOpenLobby()
-const me = await room.join({ meta: { name: nameInput.value } })
-```
-
-## Change your status{#meta}
-
-Allow `meta`, and the page can change what you gave it in `join()`:
-
-```ts
-// Chat.ts
-// Environment: client
-
-await me.updateMeta({ status: 'away' }) // undefined removes a field
-```
-
-The room has a `meta` too, such as its topic. Change it on your server with `Room.updateMeta(roomId, { topic: 'Launch day' })`, and read `room.meta` on the page.
-
-## Send a private message
-
-Allow `send`. Pass `ack: true` to wait for the other person's reply:
+<Link href="#room-allow">Add a `send` rule</Link> to `Room.allow()`. Pass `ack: true` to wait for the other person's reply:
 
 ```ts
 // Chat.ts
@@ -251,10 +406,9 @@ me.listen((message, { from }) => {
   return 'Ready!'
 })
 
-// `person` is one of the participants that showPeople() lists
-onPersonClick(async (person) => {
-  const answer = await me.send(person, 'Shall we start?', { ack: true }) // 'Ready!'
-})
+// `person` is one of the participants
+await me.send(person, 'Meet me in the lobby.')
+const answer = await me.send(person, 'Shall we start?', { ack: true }) // 'Ready!'
 ```
 
 ## Send from the server
@@ -270,43 +424,24 @@ await Room.publish(roomId, { text: 'The match is over.' })
 await Room.send(roomId, { identity: winnerId }, { text: 'You won!' })
 ```
 
-The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`.
+The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`. To run a game or a bot in the room, see <Link href="/room-host" />.
 
-For live prices, return the room without joining it, and the page listens.
+> A room is open while somebody is in it. To send whether or not anyone listens, such as for live prices, use a <Link href="/broadcast">broadcast</Link>.
 
-## Remove someone
+## Give late joiners the current state{#retain}
 
-```ts ts-only
-// Moderation.telefunc.ts
-// Environment: server
-
-export async function onRemove(roomId: string, userId: string) {
-  const user = getSignedInUser()
-  if (!(await isModerator(user, roomId))) throw Abort()
-  await db.bans.insert({ roomId, userId }) // Check it in canRead()
-  await Room.removeParticipant(roomId, {
-    identity: userId,
-    reason: 'Please be nice.',
-  })
-}
-```
+With `retain: true`, the room keeps the last message, and whoever subscribes later gets it too:
 
 ```ts
-// Chat.ts
+// Match.ts
 // Environment: client
 
-import { Abort } from 'telefunc/client'
-
-me.onLeave((err) => {
-  if (err instanceof Abort) showBanner(err.abortValue) // Please be nice.
-})
+await me.publish({ phase: 'voting' }, { retain: true })
 ```
-
-The room closes on their page too.
 
 ## Send only the newest{#tracks}
 
-With `lossy: true`, someone who falls behind skips to the newest message, and with `retain: true`, someone who joins later gets the last one. Give such messages a track of their own, here for the captions of a talk:
+With `lossy: true`, someone who falls behind skips to the newest message. Give such messages a track of their own, here for the captions of a talk:
 
 ```ts
 // Captions.ts
@@ -318,6 +453,27 @@ onSpeech((text) => {
 
 room.subscribe(({ text }) => showCaption(text), { track: 'captions' })
 ```
+
+## Read messages in other ways{#read-messages}
+
+```ts
+// Chat.ts
+// Environment: client
+
+// Each person's messages, such as a speech bubble next to their picture
+const follow = (person: Person) => {
+  person.subscribe(({ text }) => showBubble(person, text))
+}
+for (const person of room.getParticipants()) follow(person)
+room.onJoin(follow)
+
+// All messages in a loop, which ends when the room closes
+for await (const { type, data } of room.messages()) {
+  if (type === 'text') showMessage(data.text)
+}
+```
+
+To leave out your own messages, join with `selfDelivery: false`.
 
 ## Reconnection{#reconnect}
 
@@ -334,7 +490,7 @@ room.onClose((err) => {
 })
 ```
 
-## Leave and close{#close-a-room}
+## Leave{#leave-a-room}
 
 When your component goes away, close what the call returned:
 
@@ -348,7 +504,7 @@ const chat = await onJoinChat('general')
 onUnmount(() => close(chat))
 ```
 
-`me.leave()` leaves the room and keeps showing it. On your server, `Room.close(roomId)` closes it for everyone.
+To leave the room and keep reading it, call `me.leave()`.
 
 An unused room closes by itself. To keep it open until you close it:
 
@@ -385,6 +541,19 @@ room.subscribeBinary((frame, { from, meta }) => {
 }, { track: 'camera' })
 ```
 
-Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. To encode only while someone is watching, follow `me.demand` with `me.onChange()`.
+Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe.
+
+`me.demand` lists your tracks that somebody is watching. Turn the camera off while nobody does:
+
+```ts
+// Video.ts
+// Environment: client
+
+const updateCamera = () => {
+  setCameraActive(me.demand.some(({ track }) => track === 'camera'))
+}
+updateCamera()
+me.onChange(updateCamera)
+```
 
 See also <Link href="/room-methods">all methods of a room</Link> and <RepoLink path="/examples/room" />.

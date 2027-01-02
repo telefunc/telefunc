@@ -127,7 +127,7 @@ const headings = [
     level: 2,
     title: 'Rooms',
     url: '/room',
-    sectionTitles: ["Show who's here", 'Keep the chat history', 'Decide what people can do', 'Send a private message'],
+    sectionTitles: ["Show who's here", 'Control who can do what', 'Keep the chat history', 'Send a private message'],
   },
   {
     level: 2,
