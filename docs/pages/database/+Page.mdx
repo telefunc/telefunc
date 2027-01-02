@@ -79,7 +79,7 @@ To have the to-dos in your page's HTML already, call `onLoad()` while your serve
 
 ## On every screen{#live}
 
-Add `.live()` to the query, and the list updates by itself when anybody adds a to-do. So `onNewTodo()` only saves it:
+With a <Link href="/live">live query</Link>, the list updates by itself when anybody adds a to-do. So `onNewTodo()` only saves it:
 
 :::Choice{#Prisma}
 ```ts ts-only
@@ -136,5 +136,3 @@ todos.onChange(() => render(todos.data)) // [!code highlight]
 
 addButton.onclick = () => onNewTodo(input.value)
 ```
-
-Next, <Link href="/live">set up live queries</Link>.

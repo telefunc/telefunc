@@ -45,13 +45,13 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Installation',
-    url: '/start',
+    title: 'Why Telefunc?',
+    url: '/why-telefunc',
   },
   {
     level: 2,
-    title: 'Why Telefunc?',
-    url: '/why-telefunc',
+    title: 'Installation',
+    url: '/start',
   },
   {
     level: 4,

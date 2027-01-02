@@ -114,5 +114,3 @@ export const onNewTodo = shield(z.string(), async (text) => {
   await db.todos.insert({ text, userId: user.id })
 })
 ```
-
-Next, <Link href="/error-handling">handle errors</Link>.

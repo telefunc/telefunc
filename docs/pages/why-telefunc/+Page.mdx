@@ -1,10 +1,10 @@
 import { Link } from '@gemstack/docpress'
-import { CallSteps } from '../../components/CallSteps/CallSteps'
 import { Prompt } from '../../components/CopyPrompt/CopyPrompt'
 import { WidePicture, WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
 import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
+import { oneCall } from './pictures/oneCall'
 import { yourServer } from './pictures/yourServer'
 
 <div className="lead">
@@ -53,6 +53,16 @@ By default, Telefunc's plugin rejects `42` for `text: string` before your functi
 
 </WithPicture>
 
+## How it works
+
+<WithPicture picture={oneCall}>
+
+You write an `async` function on your server, and call it from the browser. Telefunc sends the call over HTTP, and the answer comes back with its type.
+
+Your code never leaves your server. The browser only downloads a small function that sends the call.
+
+</WithPicture>
+
 ## Not only whiteboards
 
 <div className="named">
@@ -86,54 +96,3 @@ By default, Telefunc's plugin rejects `42` for `text: string` before your functi
 **REST or GraphQL** An API that you keep in step with your pages. With Telefunc, the function is the API.
 
 </div>
-
-## How it works
-
-You write an `async` function on your server, import it in the browser, and call it:
-
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-import { getSignedInUser } from './getSignedInUser'
-import { Todo } from './prisma/db'
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  return await Todo.create({ userId: user.id, text })
-}
-```
-
-```ts ts-only
-// src/TodoList.ts
-// Environment: client
-
-import { onNewTodo } from './TodoList.telefunc'
-
-const todo = await onNewTodo('Buy milk')
-console.log(todo.text)
-```
-
-<CallSteps />
-
-If someone sends `42` in place of the text, the server replies with HTTP `422`, and `onNewTodo()` doesn't run. You can also <Link href="/validation">check what people type</Link>.
-
-A function can also return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. All of them share one connection, which comes back by itself after a short network drop.
-
-### What the browser downloads
-
-The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
-
-```js
-// TodoList.telefunc.ts, as the browser gets it (shortened)
-// Environment: client
-
-import { __remoteTelefunctionCall } from 'telefunc/client'
-
-export const onNewTodo = (...args) =>
-  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onNewTodo', args)
-```
-
-So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
-
-In Next.js, `withTelefunc()` sets up the loader for you.

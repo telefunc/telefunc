@@ -17,7 +17,7 @@ const redirects = {
   '/babel-plugin': '/migration#names',
   '/server': '/Telefunc',
   '/initial-page-data': '/ssr',
-  '/transformer': '/why-telefunc#what-the-browser-downloads',
+  '/transformer': '/why-telefunc#how-it-works',
   '/how-it-works': '/why-telefunc#how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless#which-one-to-choose',
