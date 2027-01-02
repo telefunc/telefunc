@@ -7,19 +7,25 @@ export default {
   // cert from Caddy's auto-generated local CA — Chromium has no reason to trust that CA, so
   // we tell it to skip cert validation. Same flag is harmless for non-docker tests that
   // already speak HTTP or have a real cert chain.
+  // The fake camera, granted without a prompt, feeds the playground's video chat page.
   chromiumLaunchOptions: {
-    args: ['--ignore-certificate-errors'],
+    args: ['--ignore-certificate-errors', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
   },
 }
 
 function getCiJobs() {
   const ubuntu = {
     os: 'ubuntu-latest',
-    node_version: '23',
+    node_version: '26',
   }
   const win = {
     os: 'windows-latest',
-    node_version: '23',
+    node_version: '26',
+  }
+  // The oldest Node.js Telefunc supports.
+  const ubuntuOldest = {
+    os: 'ubuntu-latest',
+    node_version: '22',
   }
   const setups = [ubuntu, win]
   const setupModern = [ubuntu]
@@ -29,13 +35,36 @@ function getCiJobs() {
     {
       name: 'Vitest',
       command: 'pnpm run test:units',
-      setups: [ubuntu],
+      setups: [ubuntu, ubuntuOldest],
     },
 
     // TypeScript
     {
       name: 'TypeScript',
       command: 'pnpm run test:types',
+      setups: [ubuntu],
+    },
+    {
+      name: 'Released API',
+      command: 'pnpm run test:released-api',
+      setups: [ubuntu],
+    },
+    // @telefunc/redis against Redis 7.0.0 and 7.4.12, Valkey 7.2.5 and 8.1.1, each store in Docker
+    {
+      name: 'Redis stores',
+      command: 'pnpm run test:redis-stores',
+      setups: [ubuntu],
+    },
+
+    {
+      name: 'Postgres stores',
+      command: 'pnpm run test:postgres-stores',
+      setups: [ubuntu],
+    },
+
+    {
+      name: 'Updates',
+      command: 'pnpm run test:updates',
       setups: [ubuntu],
     },
 
@@ -48,12 +77,49 @@ function getCiJobs() {
       name: 'Playground Stream',
       // Tests use bash-only syntax (`fuser`, `rm -rf`, `2>/dev/null`) and the docker test needs Linux containers => Ubuntu-only
       setups: setupModern,
-      // Fans out one CI runner per `.test-*.test.ts` so the suite runs in parallel instead of sequentially
-      splitFiles: true,
+      // One CI job per group, its files one after another, each with its own server. A job should stay under 10 minutes.
+      groups: {
+        'dev, binary-inline': ['.test-dev.binary-inline.upgrade.test.ts'],
+        'dev, sse-inline': ['.test-dev.sse-inline.sse.test.ts'],
+        'dev, channel': ['.test-dev.channel.ws.test.ts'],
+        'binary-inline': ['.test-preview.binary-inline.upgrade.test.ts'],
+        'sse-inline': ['.test-preview.sse-inline.sse.test.ts'],
+        channel: ['.test-preview.channel.ws.test.ts'],
+        'channel over SSE': ['.test-dev.channel.sse.test.ts', '.test-preview.channel.sse.test.ts'],
+        'channel settings and Node adapters': [
+          '.test-preview.channel-max-memory.sse.test.ts',
+          '.test-preview.channel-max-memory.ws.test.ts',
+          '.test-preview.channel-short-reconnect.sse.test.ts',
+          '.test-preview.channel-short-reconnect.ws.test.ts',
+          '.test-preview.channel-slow-ping.ws.test.ts',
+          '.test-preview.channel-slow-post.sse.test.ts',
+          '.test-preview.binary-inline.node.test.ts',
+          '.test-preview.binary-inline.readable.test.ts',
+        ],
+        Room: ['.test-preview.room.sse.test.ts', '.test-preview.room.upgrade.test.ts', '.test-preview.room.ws.test.ts'],
+        'Room settings and Redis': [
+          '.test-preview.room-redis.ws.test.ts',
+          '.test-preview.room-timeouts.ws.test.ts',
+          '.test-preview.publish.ws.test.ts',
+        ],
+        Bun: ['.test-preview.channel.bun.test.ts', '.test-preview.room.bun.test.ts'],
+        Deno: ['.test-preview.channel.deno.test.ts', '.test-preview.room.deno.test.ts'],
+        'Cloudflare, binary-inline': ['.test-preview.binary-inline.upgrade.cloudflare.test.ts'],
+        'Cloudflare, sse-inline': ['.test-preview.sse-inline.sse.cloudflare.test.ts'],
+        'Cloudflare, channel': ['.test-preview.channel.ws.cloudflare.test.ts'],
+        'Cloudflare, channel over SSE and Room': [
+          '.test-preview.channel.sse.cloudflare.test.ts',
+          '.test-preview.room.cloudflare.test.ts',
+        ],
+        'Docker, SSE': ['.test-docker.binary-inline.sse.test.ts'],
+        'Docker, WebSocket': ['.test-docker.binary-inline.ws.test.ts'],
+        'Docker, Postgres': ['.test-docker.postgres.test.ts'],
+        'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
+      },
     },
     {
-      name: 'React Native',
-      setups,
+      name: 'Live ORM',
+      setups: setupModern,
     },
     {
       name: 'Cloudflare',
@@ -78,13 +144,8 @@ function tolerateError({ logSource, logText }) {
   return (
     // TO-DO/eventually: move everything to this array
     [
-      // [18:13:12.528][/.test-docker.binary-inline.sse.test.ts][pnpm test:docker][stderr] [PLUGIN_TIMINGS] Your build spent significant time in plugins. Here is a breakdown:
-      //   - telefunc:pluginTransformTelefuncFiles (77%)
-      //   - vike:pluginVirtualFiles (8%)
-      //   - vite:css (7%)
-      //   - ud:catch-all (7%)
-      // See https://rolldown.rs/options/checks#plugintimings for more details.
-      '[PLUGIN_TIMINGS] Your build spent significant time in plugins.',
+      // [02:55:27.924][/test/standaloner_without-vike/test-preview.test.ts][pnpm run preview][stderr] [PLUGIN_TIMINGS] JavaScript callbacks ran for 3.9s of the 4.0s build (98%).
+      '[PLUGIN_TIMINGS]',
       // [22:41:29.864][\examples\next][npm run dev][stderr] Watchpack Error (initial scan): Error: EINVAL: invalid argument, lstat 'D:\DumpStack.log.tmp'
       'Watchpack Error (initial scan)',
       // Error: [DocPress][Warning] prop `text` is deprecated
@@ -93,6 +154,9 @@ function tolerateError({ logSource, logText }) {
       // [18:54:59.547][/docs/.test-preview.test.ts][pnpm run preview][stderr] warnings when minifying css:
       // Warning: G] Transforming this CSS nesting syntax is not supported in the configured target environment ("chrome87", "edge88", "es2020", "firefox78", "safari14") [unsupported-css-nesting]
       'CSS nesting syntax is not supported in the configured target environment',
+
+      // [05:16:40.038][/examples/next][pnpm run dev][stderr] (node:2650) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+      'localStorage is not available because --localstorage-file was not provided',
 
       // [11:03:16.814][/docs/.test-dev.test.ts][pnpm run dev][stderr] Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient, present in 'optimizeDeps.include'
       'Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient',

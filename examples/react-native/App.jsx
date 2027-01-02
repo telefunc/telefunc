@@ -1,27 +1,27 @@
 import { useEffect, useState } from 'react'
 import { View, Text } from 'react-native'
-import { hello } from './hello.telefunc.mjs'
-import { config } from 'telefunc/client'
+import { createClient } from 'telefunc/client'
 
-config.telefuncUrl = 'http://localhost:3000/_telefunc'
+const api = createClient({ url: 'http://localhost:3000/_telefunc' })
 
 export default function App() {
-  const [state, set] = useState({ isLoading: true })
+  const [message, setMessage] = useState('Loading...')
 
   useEffect(() => {
-    ;(async () => {
+    async function greet() {
       try {
-        const data = await hello({ name: 'Eva' })
-        set({ data })
+        const result = await api.hello({ name: 'Eva' })
+        setMessage(result.message)
       } catch (error) {
-        set({ error })
+        setMessage(error.message)
       }
-    })()
+    }
+    void greet()
   }, [])
 
   return (
     <View style={{ flex: 1, justifyContent: 'center' }}>
-      <Text style={{ fontFamily: 'monospace' }}>{JSON.stringify(state, null, 2)}</Text>
+      <Text>{message}</Text>
     </View>
   )
 }

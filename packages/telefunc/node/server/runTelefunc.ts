@@ -1,24 +1,23 @@
-export { runTelefunc }
+export { createHttpResponse, runTelefunc }
 export type { HttpResponse }
 
-import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
+import type { RefusalContentType } from '../../wire-protocol/refusal.js'
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import { Telefunc, PROVIDED_CONTEXT } from './context/getContext.js'
-import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { loadTelefuncFiles } from './runTelefunc/loadTelefuncFiles.js'
+import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
-// import { getEtag } from './runTelefunc/getEtag.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
-import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
-import { applyShield } from './runTelefunc/applyShield.js'
+import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
-import { resolveReturnShields } from './shield.js'
+import { textEncoder } from '../../wire-protocol/wire/envelope.js'
+import { checkCall } from './shield/checkCall.js'
+import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { getServerConfig } from './serverConfig.js'
-import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
 import { getStreamNodeModule, loadStreamNodeModuleOnce } from '../../utils/loadStreamNodeModule.js'
 import {
@@ -28,11 +27,14 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
-import { createRequestContext } from './context/requestContext.js'
+import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
+import type { GcRegistry } from '../../utils/GcRegistry.js'
+import type { Telefunctions } from './runTelefunc/telefunctions.js'
 
 type StreamWritableWeb = WritableStream
 type StreamReadableWeb = ReadableStream
@@ -40,7 +42,7 @@ type StreamReadableWeb = ReadableStream
 /** The HTTP Response of a telefunction remote call HTTP Request */
 type HttpResponse = {
   /** HTTP Response Status Code */
-  statusCode: 200 | 400 | 403 | 422 | 500
+  statusCode: 200 | 400 | 403 | 409 | 413 | 422 | 500
   /** HTTP Response Body (only for non-streaming responses, throws for streaming — use `pipe()` or `getReadableWebStream()` instead) */
   body: string
   /** HTTP Response Headers */
@@ -56,15 +58,11 @@ type HttpResponse = {
   getReadableNodeStream: () => StreamReadableNode
   /** Get the full response body as a string (awaits streaming if needed) */
   getBody: () => Promise<string>
-  /** @deprecated Use `headers` instead */
-  contentType: ContentType
-  /** @deprecated Unused, always null */
-  etag: string | null
   /** Error thrown by your telefunction */
   err?: unknown
 }
 
-type ContentType = 'text/plain' | 'application/octet-stream' | 'text/event-stream'
+type ContentType = 'text/plain' | 'application/octet-stream' | 'text/event-stream' | RefusalContentType
 /** A response body is either a literal string or a concrete stream of the
  *  matching runtime (Node `Readable` when the adapter passed a Node
  *  `IncomingMessage`, Web `ReadableStream` otherwise). Producers commit to one
@@ -73,40 +71,27 @@ type ContentType = 'text/plain' | 'application/octet-stream' | 'text/event-strea
  *  middleman on the hot path. */
 type ResponseBody = string | StreamReadableNode | ReadableStream<Uint8Array<ArrayBuffer>>
 
+/** What a response is made of, as the call ends. */
+type HttpResponseParts = {
+  statusCode: HttpResponse['statusCode']
+  contentType: ContentType
+  headers: [string, string][]
+  body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
+  err?: unknown
+}
+
 function createHttpResponse({
   statusCode,
   contentType,
   headers,
   body: responseBody,
   err,
-}: {
-  statusCode: HttpResponse['statusCode']
-  contentType: ContentType
-  headers: [string, string][]
-  body: ResponseBody
-  err?: unknown
-}): HttpResponse {
-  headers.push(['Content-Type', contentType])
-
+}: HttpResponseParts): HttpResponse {
   return {
     statusCode,
-    headers,
-    get contentType() {
-      // TO-DO/next-major-release: remove
-      assertWarning(
-        false,
-        'httpResponse.contentType is deprecated, use httpResponse.headers instead — https://telefunc.com/serve',
-        {
-          onlyOnce: true,
-        },
-      )
-      return contentType
-    },
-    get etag() {
-      // TO-DO/next-major-release: remove
-      assertWarning(false, 'httpResponse.etag is deprecated and unused.', { onlyOnce: true })
-      return null
-    },
+    headers: [...headers, ['Content-Type', contentType]],
     get body() {
       assertUsage(
         typeof responseBody === 'string',
@@ -129,16 +114,27 @@ function createHttpResponse({
       return getStreamReadableNode(responseBody)
     },
     async getBody() {
-      if (typeof responseBody === 'string') return responseBody
+      const body = responseBody
+      if (typeof body === 'string') return body
       const decoder = new TextDecoder()
-      let result = ''
-      // A `ReadableStream` is iterable on modern runtimes; the cast is just to
-      // satisfy `lib.dom.d.ts` which doesn't declare `[Symbol.asyncIterator]`.
-      for await (const chunk of responseBody as AsyncIterable<Uint8Array<ArrayBuffer>>) {
-        result += decoder.decode(chunk, { stream: true })
+      let text = ''
+      if (!(body instanceof ReadableStream)) {
+        for await (const chunk of body) text += decoder.decode(chunk, { stream: true })
+        return text + decoder.decode()
       }
-      result += decoder.decode()
-      return result
+      const reader = body.getReader()
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) return text + decoder.decode()
+          text += decoder.decode(value, { stream: true })
+        }
+      } catch (err) {
+        await reader.cancel(err).catch(() => {})
+        throw err
+      } finally {
+        reader.releaseLock()
+      }
     },
     err,
   }
@@ -149,7 +145,6 @@ function isStreamWritableWeb(writable: unknown): writable is StreamWritableWeb {
 }
 
 function isStreamWritableNode(writable: unknown): writable is StreamWritableNode {
-  if (isStreamWritableWeb(writable)) return false
   return hasProp(writable, 'write', 'function')
 }
 
@@ -157,8 +152,8 @@ async function pipeToStreamWritableWeb(responseBody: ResponseBody, writable: Str
   try {
     if (typeof responseBody === 'string') {
       const writer = writable.getWriter()
-      writer.write(encodeForWebStream(responseBody))
-      writer.close()
+      await writer.write(textEncoder.encode(responseBody))
+      await writer.close()
       return
     }
     // Body is typically a Web `ReadableStream` here (Web-adapter producer);
@@ -174,12 +169,14 @@ async function pipeToStreamWritableWeb(responseBody: ResponseBody, writable: Str
 
 async function pipeToStreamWritableNode(responseBody: ResponseBody, writable: StreamWritableNode): Promise<void> {
   try {
+    const { Readable, pipeline, finished } = getStreamNodeModule()
     if (typeof responseBody === 'string') {
-      writable.write(responseBody)
-      writable.end()
+      // Unlike `end()`'s callback, settles when the client disconnects, and observes the destination's `error` event.
+      const done = finished(writable, { readable: false, cleanup: true })
+      writable.end(responseBody)
+      await done
       return
     }
-    const { Readable, pipeline } = getStreamNodeModule()
     // Body is typically a Node `Readable` here (Node-adapter producer); fall
     // back to `Readable.fromWeb` for the cross-runtime case where a Web body
     // is piped to a Node `Writable`.
@@ -197,7 +194,7 @@ function getStreamReadableWeb(responseBody: ResponseBody): StreamReadableWeb {
   if (typeof responseBody === 'string') {
     return new ReadableStream({
       start(controller) {
-        controller.enqueue(encodeForWebStream(responseBody))
+        controller.enqueue(textEncoder.encode(responseBody))
         controller.close()
       },
     })
@@ -214,17 +211,6 @@ function getStreamReadableNode(responseBody: ResponseBody): StreamReadableNode {
     return Readable.fromWeb(responseBody as import('stream/web').ReadableStream)
   }
   return responseBody
-}
-
-let encoder: TextEncoder
-function encodeForWebStream(thing: unknown) {
-  if (!encoder) {
-    encoder = new TextEncoder()
-  }
-  if (typeof thing === 'string') {
-    return encoder.encode(thing)
-  }
-  return thing
 }
 
 const shieldValidationError = {
@@ -255,33 +241,60 @@ const malformedRequest = {
   headers: [] as [string, string][],
 } as const
 
-async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponse> {
+async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[0]): Promise<HttpResponseParts> {
   // Eagerly load `node:stream` so all downstream code (`createPushReadable`,
   // pipe/get helpers, `getStreamReadableNode`) can read it synchronously.
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
   // sync access guarded by `useNodeStream`).
   await loadStreamNodeModuleOnce()
+  const requestContext = new RequestContext(httpRequestResolved.request)
+  let response: HttpResponseParts | undefined
   try {
-    return await runTelefunc_(httpRequestResolved)
+    response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    return createHttpResponse({
-      ...serverError,
-      err,
-    })
+    response = getErrorResponse(err)
+  } finally {
+    // A call that answers without a value ends the live values it was passed as arguments.
+    if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
+    // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
+    requestContext.markComplete()
   }
+  if (!requestContext.uploadOver) return response
+  return { ...response, uploadOver: requestContext.uploadOver }
 }
 
-async function runTelefunc_({
-  request,
-  readable,
-  context,
-}: {
-  request: Request
-  readable?: StreamReadableNode
-  context?: Telefunc.Context
-}): Promise<HttpResponse> {
-  const requestContext = createRequestContext(request)
+function getErrorResponse(err: unknown): HttpResponseParts {
+  // Of its arguments, or of what it answered to a call of its function
+  if (err instanceof ShieldRefusal) {
+    if (err.issues.length === 0) return { ...shieldValidationError }
+    const body = JSON.stringify({ error: STATUS_BODY_SHIELD_VALIDATION_ERROR, issues: err.issues })
+    return { ...shieldValidationError, body }
+  }
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
+}
+
+async function runTelefunc_(
+  {
+    request,
+    readable,
+    context,
+    clientGone,
+    gcRegistry,
+    telefunctions,
+  }: {
+    request: Request
+    readable?: StreamReadableNode
+    context: Context
+    clientGone: AbortSignal
+    gcRegistry?: GcRegistry
+    telefunctions?: Telefunctions
+  },
+  requestContext: RequestContext,
+): Promise<HttpResponseParts> {
   const runContext = { requestContext }
 
   {
@@ -290,9 +303,11 @@ async function runTelefunc_({
     objectAssign(runContext, {
       request,
       readable,
+      clientGone,
+      gcRegistry,
+      telefunctions,
       serverConfig,
       appRootDir: serverConfig.root,
-      telefuncFilesManuallyProvidedByUser: serverConfig.telefuncFiles,
     })
   }
 
@@ -301,124 +316,57 @@ async function runTelefunc_({
     objectAssign(runContext, { logMalformedRequests })
   }
 
-  objectAssign(runContext, {
-    context: {
-      [PROVIDED_CONTEXT]: context,
-      [REQUEST_CONTEXT]: requestContext,
-    },
-  })
+  objectAssign(runContext, { context: { ...context, [REQUEST_CONTEXT]: requestContext } })
   {
     const parsed = await parseHttpRequest(runContext)
-    if (parsed.isMalformedRequest) {
-      return createHttpResponse({ ...malformedRequest })
-    }
-    if (parsed.isSseRequest) {
-      return createHttpResponse(parsed.sseResponse)
-    }
-    const { telefunctionKey, telefuncFilePath, telefunctionName } = parsed
-    objectAssign(runContext, {
-      telefunctionKey,
-      telefuncFilePath,
-      telefunctionName,
-      resolveRequest: parsed.resolveRequest,
-    })
-  }
-
-  {
-    const { telefuncFilesLoaded, telefuncFilesAll } = await loadTelefuncFiles(runContext)
-    assert(telefuncFilesLoaded, 'No `.telefunc.js` file found')
-    objectAssign(runContext, { telefuncFilesLoaded, telefuncFilesAll })
+    if (parsed.isMalformedRequest) return { ...malformedRequest }
+    if (parsed.response) return parsed.response
+    const { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants } = parsed
+    objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants })
   }
 
   {
     const telefunction = await findTelefunction(runContext)
     if (!telefunction) {
-      return createHttpResponse({ ...malformedRequest })
+      return { ...malformedRequest }
     }
     objectAssign(runContext, { telefunction })
   }
 
-  // Transform and revive the preserved envelope only after the target module has registered its
-  // request types. Per-value contexts also carry the telefunction's shield validators.
   {
-    const resolved = runContext.resolveRequest(runContext.telefunction)
-    if (resolved.isMalformedRequest) {
-      return createHttpResponse({ ...malformedRequest })
+    const parsed = runContext.parseArguments()
+    if (parsed.isMalformedRequest) {
+      return { ...malformedRequest }
     }
-    const { telefunctionArgs, streamTransport, requestExtensions } = resolved
-    objectAssign(runContext, { telefunctionArgs, streamTransport, requestExtensions })
+    const { telefunctionArgs, shields, requestExtensions } = parsed
+    objectAssign(runContext, { requestExtensions })
+
+    const { telefunction, telefunctionName, telefuncFilePath } = runContext
+    const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, shields }
+    const accepted = await restoreContext(runContext.context, () => checkCall(call))
+    objectAssign(runContext, accepted)
   }
 
-  {
-    const { isValidRequest } = applyShield(runContext)
-    objectAssign(runContext, { isValidRequest })
-    if (!isValidRequest) {
-      objectAssign(runContext, {
-        telefunctionAborted: true,
-        telefunctionReturn: undefined,
-      })
-      return createHttpResponse({ ...shieldValidationError })
+  // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
+  if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
+
+  objectAssign(runContext, { useNodeStream: readable !== undefined })
+  const { result, telefunctionAborted } = await executeTelefunction(runContext)
+  const statusCode = telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS
+
+  if (result.type === 'streaming') {
+    const contentType =
+      result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
+    return {
+      statusCode,
+      contentType,
+      headers: [
+        ['Cache-Control', 'no-cache, no-transform'],
+        ['X-Accel-Buffering', 'no'],
+      ],
+      body: result.body,
     }
   }
 
-  {
-    assert(runContext.isValidRequest)
-    const { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError } =
-      await executeTelefunction(runContext)
-    objectAssign(runContext, {
-      telefunctionReturn,
-      telefunctionHasErrored,
-      telefunctionAborted,
-      telefunctionTopLevelError,
-    })
-  }
-
-  // Resolve return shields into per-value bindings; serialization picks them up via the replacer context.
-  if (!runContext.telefunctionHasErrored) {
-    objectAssign(runContext, {
-      valueShields: resolveReturnShields(runContext.telefunctionReturn, runContext.telefunction),
-    })
-  }
-
-  if (runContext.telefunctionHasErrored || runContext.telefunctionAborted) {
-    runContext.requestContext.markTopLevelError()
-  }
-
-  if (runContext.telefunctionHasErrored) {
-    if (isShieldValidationError(runContext.telefunctionTopLevelError)) {
-      return createHttpResponse({ ...shieldValidationError })
-    }
-    throw runContext.telefunctionTopLevelError
-  }
-
-  {
-    objectAssign(runContext, {
-      abortSignal: runContext.requestContext.abortSignal,
-      useNodeStream: readable !== undefined,
-    })
-    const result = serializeTelefunctionResult(runContext)
-
-    if (result.type === 'streaming') {
-      const contentType =
-        result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
-      return createHttpResponse({
-        statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-        contentType,
-        headers: [
-          ['Cache-Control', 'no-cache, no-transform'],
-          ['X-Accel-Buffering', 'no'],
-        ],
-        body: result.body,
-      })
-    }
-
-    objectAssign(runContext, { httpResponseBody: result.body })
-  }
-
-  return createHttpResponse({
-    statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-    contentType: 'text/plain',
-    headers: [],
-    body: runContext.httpResponseBody,
-  })
+  return { statusCode, contentType: 'text/plain', headers: [], body: result.body }
 }

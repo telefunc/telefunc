@@ -1,9 +1,10 @@
 export { loadTelefuncFilesWithImportBuild }
 export { setTelefuncLoaders }
 
-import { config } from '../../serverConfig.js'
+import { assert, assertUsage } from '../../../../utils/assert.js'
 import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
-import { assertManifest } from './assertManifest.js'
+import { hasProp } from '../../../../utils/hasProp.js'
+import { projectInfo } from '../../../../utils/projectInfo.js'
 
 const globalObject = getGlobalObject<{
   loadTelefuncFiles?: LoadTelefuncFiles
@@ -19,14 +20,13 @@ function setTelefuncLoaders({
   loadTelefuncFiles: LoadTelefuncFiles
   loadManifest: LoadManifest
 }) {
-  globalObject.loadTelefuncFiles = loadTelefuncFiles
-  setServerConfig(loadManifest)
-}
-
-function setServerConfig(loadManifest: LoadManifest) {
   const manifest = loadManifest()
-  assertManifest(manifest)
-  Object.assign(config, manifest.config)
+  assert(hasProp(manifest, 'version', 'string'))
+  assertUsage(
+    manifest.version === projectInfo.projectVersion,
+    `Re-build your app. (You are using \`telefunc@${projectInfo.projectVersion}\` while your build has been generated with a different version \`telefunc@${manifest.version}\`.)`,
+  )
+  globalObject.loadTelefuncFiles = loadTelefuncFiles
 }
 
 async function loadTelefuncFilesWithImportBuild(): Promise<unknown> {

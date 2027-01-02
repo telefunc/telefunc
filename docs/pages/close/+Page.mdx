@@ -13,21 +13,22 @@ Manually close <Link href="/stream">Telefunc streams</Link>.
 
 ## When to close
 
-A stream automatically closes itself when the client stops using it.
+A stream automatically closes itself when the client stops using it. While you listen to its messages or values, it stays open.
 
-> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it), the browser's garbage collector clears the stream object and the stream automatically closes itself.
+> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it and doesn't listen to its messages or values), the browser's garbage collector clears the stream object and the stream automatically closes itself.
 
 You therefore usually don't have to manually close streams yourself.
 
 > That said, there is a short delay (typically a few seconds) between when the client stops using the stream and when the stream is closed. (The garbage collector doesn't always immediately clear unused objects.)
 
-For example:
+If a component listens to a stream, close the stream when the component unmounts:
 
 ```tsx
 // Chat.tsx
 // Environment: client
 
 import { useEffect, useState } from 'react'
+import { close } from 'telefunc/client'
 import { onChat } from './Chat.telefunc'
 
 function Chat() {
@@ -38,9 +39,9 @@ function Chat() {
     open.then(({ channel }) => {
       channel.listen((msg) => setMessages((prev) => [...prev, msg]))
     })
-    // Optional:
-    const clear = () => open.then(({ channel }) => channel.close())
-    return clear
+    return () => {
+      close(open)
+    }
   }, [])
 
   return <ul>{messages.map((m, i) => <li key={i}>{m}</li>)}</ul>
@@ -62,20 +63,18 @@ function Clock() {
     ;(async () => {
       for await (const tick of clock) setN(tick)
     })()
-    // Optional:
-    const clear = () => void clock.return() // a running loop won't stop on its own
-    return clear
+    return () => {
+      clock.return() // a running loop won't stop on its own
+    }
   }, [])
 
   return <p>{n}</p>
 }
 ```
 
-Returning `clear` is optional: if you don't, the stream still closes itself automatically after React unmounts the component — the garbage collector clears the stream object and then the stream closes itself.
-
-That said, if you want the stream to close as soon as possible, manually close it yourself — return `clear` in this example.
-
 ## How to close
+
+On the server, use <Link href="/getContext#abort-and-close">`getContext().close()`</Link> to close everything a telefunction returned to the page.
 
 From the client, you can manually close a stream early with <Link href="#close"><code>close()</code></Link> — or simply stop reading: `break` out of a `for await`, `reader.cancel()` a `ReadableStream`, or `channel.close()` a channel.
 
@@ -83,7 +82,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 | API | Side | Graceful / immediate | Closes |
 |---|---|---|---|
-| `close(value)` | client | Graceful | Everything in the returned value (walked recursively) |
+| `close(value)` | client | Graceful | A returned resource or the resources in plain objects and arrays |
 | `gen.return()` / `break` | client | Graceful | One `AsyncGenerator` |
 | `reader.cancel()` | client | Graceful | One `ReadableStream` |
 | <Link href="/channel#channel-methods"><code>channel.close()</code></Link> | client & server | Graceful | One `Channel` / `BroadcastChannel` (both ends) |
@@ -97,7 +96,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 ## `close()`
 
-Gracefully closes *all* streams: in one call, it closes every stream the telefunction call opened.
+Pass the call to close the streams in what it returns, even if the response hasn't arrived yet. You can also pass the result, or a single stream.
 
 ```ts
 // Environment: client
@@ -110,7 +109,10 @@ const result = await onLoadDashboard()
 // Read what you need...
 const { value } = await result.stream.next()
 
-// Then close everything at once
+// Close one of them
+close(result.channel)
+
+// Or everything at once
 close(result)
 ```
 

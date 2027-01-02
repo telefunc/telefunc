@@ -1,27 +1,22 @@
 {
-  "main": "node_modules/expo/AppEntry.js",
+  "private": true,
+  "main": "index.js",
   "scripts": {
-    "start": "npm run server & npm run web",
+    "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "server": "node server.mjs",
-    "build:telefunc": "(cd ../../ && pnpm install && pnpm run build) && npm pack ../../packages/telefunc && mv telefunc-*.tgz telefunc.tgz && npm install telefunc@telefunc.tgz"
+    "server": "node server.mjs"
   },
   "dependencies": {
-    "@babel/core": "^7.29.0",
-    "@expo/webpack-config": "^0.16.18",
-    "@types/react": "^19.2.14",
-    "@types/react-native": "~0.64.12",
-    "cors": "^2.8.5",
-    "expo": "~44.0.0",
-    "expo-status-bar": "~1.2.0",
-    "express": "^4.17.3",
-    "react": "17.0.1",
-    "react-dom": "17.0.1",
-    "react-native": "0.64.3",
-    "react-native-web": "0.17.1",
-    "telefunc": "0.2.24",
-    "typescript": "^7.0.2"
+    "@expo/metro-runtime": "~58.0.19",
+    "cors": "^2.8.6",
+    "expo": "~58.1.5",
+    "express": "^5.3.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-web": "~0.21.4",
+    "telefunc": "file:../../packages/telefunc"
   }
 }

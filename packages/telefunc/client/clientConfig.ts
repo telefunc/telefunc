@@ -1,20 +1,15 @@
 export { configUser as config }
-export { resolveClientConfig }
-export { getStreamTransport }
+export { resolveClientConfig, getClientExtensionTypes }
 
-import { assertUsage, assertWarning } from '../utils/assert.js'
+import { assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
-import type {
-  ReplacerType,
-  ReviverType,
-  TypeContract,
-  ClientReplacerContext,
-  ClientReviverContext,
-} from '../wire-protocol/types.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
+import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import {
   DEFAULT_CLIENT_CHANNEL_TRANSPORTS,
-  DEFAULT_STREAM_TRANSPORT,
+  parseStreamConfig,
+  validateChannelTransports,
   type ChannelTransports,
   type StreamTransport,
 } from '../wire-protocol/constants.js'
@@ -39,11 +34,6 @@ type ConfigUser = {
   telefuncUrl?: string
   /** Additional headers sent along Telefunc HTTP requests */
   headers?: Record<string, string>
-  /**
-   * @deprecated Use `headers` instead.
-   * @see headers
-   */
-  httpHeaders?: Record<string, string>
   /** Custom fetch implementations */
   fetch?: typeof globalThis.fetch
   /** Configuration for streamed telefunction results. */
@@ -52,16 +42,6 @@ type ConfigUser = {
   channel: ChannelConfigUser
   /** Registered client extensions. Use `config.extensions.push(ext)` to add. */
   extensions: TelefuncClientExtension[]
-}
-
-type ConfigResolved = {
-  telefuncUrl: string
-  headers: Record<string, string> | null
-  fetch: typeof globalThis.fetch | null
-  stream?: StreamConfigUser
-  channel: { transports: ChannelTransports }
-  extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
-  extensionRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[]
 }
 
 const configState: ConfigUser = { stream: {}, channel: {}, extensions: [] }
@@ -95,7 +75,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
         },
         set(_t, subProp, val) {
           if (typeof subProp !== 'string') return true
-          applyStreamConfig({ ...configState.stream, [subProp]: val })
+          configState.stream = parseStreamConfig({ ...configState.stream, [subProp]: val })
           return true
         },
       })
@@ -120,32 +100,33 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
 })
 
-function resolveClientConfig(): ConfigResolved {
+/** The endpoint of the `.telefunc` files' stubs. */
+function resolveClientConfig(): Endpoint {
   return {
-    headers: configState.headers ?? configState.httpHeaders ?? null,
+    headers: configState.headers,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',
-    fetch: configState.fetch ?? null,
+    fetch: configState.fetch,
     stream: configState.stream.transport ? { ...configState.stream } : undefined,
     channel: { transports: configState.channel.transports ?? [...DEFAULT_CLIENT_CHANNEL_TRANSPORTS] },
+  }
+}
+
+/** The extensions' types, which every call uses: a stub's, and a `createClient()` client's. */
+function getClientExtensionTypes() {
+  return {
     extensionResponseTypes: configState.extensions.flatMap((ext) => ext.responseTypes ?? []),
+    extensionLazyResponseTypes: configState.extensions.flatMap((ext) => ext.lazyResponseTypes ?? []),
     extensionRequestTypes: configState.extensions.flatMap((ext) => ext.requestTypes ?? []),
   }
 }
 
-function getStreamTransport(config: { stream?: StreamConfigUser }): StreamTransport {
-  return (config.stream && config.stream.transport) || DEFAULT_STREAM_TRANSPORT
-}
-
+// slopzero-ignore deleted-invariant: it checked `config.httpHeaders`, which is gone
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 
   if (prop === 'telefuncUrl') {
     assertUsage(typeof val === 'string', 'config.telefuncUrl should be a string')
-    const isIpAddress = (value: string) => /^\d/.test(value)
-    assertUsage(
-      val.startsWith('/') || val.startsWith('http') || isIpAddress(val),
-      `config.telefuncUrl (client-side) is '${val}' but it should be one of the following: a URL pathname (such as '/_telefunc'), a URL with origin (such as 'https://example.org/_telefunc'), or an IP address (such as '192.158.1.38') — see https://telefunc.com/telefuncUrl`,
-    )
+    assertTelefuncUrl(val)
     configState.telefuncUrl = val
   } else if (prop === 'headers') {
     assertUsage(
@@ -153,22 +134,11 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       '`config.headers` should be an object of strings',
     )
     configState.headers = val as Record<string, string>
-  } else if (prop === 'httpHeaders') {
-    // TO-DO/next-major-release: remove
-    assertWarning(false, '`config.httpHeaders` (client-side) is deprecated, use `config.headers` instead', {
-      onlyOnce: true,
-      showStackTrace: true,
-    })
-    assertUsage(
-      typeof val === 'object' && val !== null && Object.values(val).every((v) => typeof v === 'string'),
-      '`config.httpHeaders` should be an object of strings',
-    )
-    configState.httpHeaders = val as Record<string, string>
   } else if (prop === 'fetch') {
     assertUsage(typeof val === 'function', '`config.fetch` should be a function')
     configState.fetch = val as typeof globalThis.fetch
   } else if (prop === 'stream') {
-    applyStreamConfig(val)
+    configState.stream = parseStreamConfig(val)
   } else if (prop === 'channel') {
     applyChannelConfig(val)
   } else if (prop === 'extensions') {
@@ -179,25 +149,12 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
   }
 }
 
-function applyStreamConfig(val: unknown): void {
-  assertUsage(isObject(val), 'config.stream should be an object')
-  const next: StreamConfigUser = {}
-  for (const [key, value] of Object.entries(val)) {
-    if (key === 'transport') {
-      next.transport = validateStreamTransport(value, 'config.stream.transport')
-    } else {
-      assertUsage(false, `Unknown config.stream.${key}`)
-    }
-  }
-  configState.stream = next
-}
-
 function applyChannelConfig(val: unknown): void {
   assertUsage(isObject(val), 'config.channel should be an object')
   const next: ChannelConfigUser = {}
   for (const [key, value] of Object.entries(val)) {
     if (key === 'transports') {
-      next.transports = validateChannelTransports(value, 'config.channel.transports')
+      next.transports = validateChannelTransports(value, 'config.channel.transports', "['sse'] or ['sse', 'ws']")
     } else {
       assertUsage(false, `Unknown config.channel.${key}`)
     }
@@ -205,27 +162,4 @@ function applyChannelConfig(val: unknown): void {
   configState.channel = next
 }
 
-function validateStreamTransport(val: unknown, configPath: string): StreamTransport {
-  assertUsage(
-    val === 'binary-inline' || val === 'sse-inline' || val === 'channel',
-    `\`${configPath}\` should be 'binary-inline', 'sse-inline', or 'channel'`,
-  )
-  return val
-}
-
-function validateChannelTransports(val: unknown, configPath: string): ChannelTransports {
-  assertUsage(
-    Array.isArray(val) && val.length > 0 && val.every((v) => v === 'sse' || v === 'ws'),
-    `\`${configPath}\` should be an array of transports, e.g. ['sse'] or ['sse', 'ws']`,
-  )
-  return val as ChannelTransports
-}
-
-export type {
-  ConfigUser,
-  ConfigResolved,
-  StreamConfigUser,
-  ChannelConfigUser,
-  ChannelTransports,
-  TelefuncClientExtension,
-}
+export type { ConfigUser, StreamConfigUser, ChannelConfigUser, ChannelTransports, TelefuncClientExtension }

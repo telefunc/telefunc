@@ -1,37 +1,33 @@
-export type { Loader }
-export type { Compiler }
+export type { Loader, FilesLoader, Compiler, SourceMap }
 
-// Subset of `import type { LoaderDefinitionFunction } from 'webpack'`
-type Loader = {
-  _compiler: Compiler
+import type { config } from '../server/serverConfig.js'
+
+// Subset of webpack's LoaderContext, also provided by Turbopack
+type FilesLoader = {
   resource: string
-  mode: 'production' | 'development'
-  // https://webpack.js.org/api/loaders/#thisasync
-  async: () => void
-  // https://webpack.js.org/api/loaders/#thiscallback
-  callback: (err: Error | null, content: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
+  rootContext: string
 }
 
-// Subset of:
-// ```ts
-// declare interface SourceMap {
-// 	version: number;
-// 	sources: string[];
-// 	mappings: string;
-// 	file?: string;
-// 	sourceRoot?: string;
-// 	sourcesContent?: string[];
-// 	names?: string[];
-// 	debugId?: string;
-// }
-// ```
-// https://github.com/webpack/webpack/blob/79c5575cfc85f5edd76a5b07c52311d87d1d77a5/types.d.ts#L14365-L14374
-type SourceMap = {
-  mappings: string
+type Loader = (Webpack | Turbopack) & {
+  resource: string
+  mode: 'production' | 'development'
+  getOptions: () => { isServerSide?: boolean; shield?: typeof config.shield }
+  async: () => (err: Error | null, content?: string, sourceMap?: SourceMap) => void
+  addDependency: (file: string) => void
+  getResolve: (options: { dependencyType: 'esm' }) => (directory: string, request: string) => Promise<string>
+}
+
+type SourceMap = { mappings: string }
+
+type Webpack = {
+  _compiler: { name: string; context: string }
+}
+
+type Turbopack = {
+  rootContext: string
 }
 
 type Compiler = {
-  name: string
   context: string
-  hooks: any
+  hooks: { shutdown: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
 }

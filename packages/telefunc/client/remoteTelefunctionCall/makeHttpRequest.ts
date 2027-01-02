@@ -1,156 +1,187 @@
 export { makeHttpRequest }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { assert, assertUsage } from '../../utils/assert.js'
-import { isObject } from '../../utils/isObject.js'
-import { parseResponse } from '../../wire-protocol/client/response/parse.js'
-import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/types.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER, getMarkedRequestUrl } from '../../wire-protocol/request-kind.js'
-import { throwAbortError, throwBugError } from './errors.js'
-import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { assertUsage } from '../../utils/assert.js'
+import { describeAnswer, mimeTypeOf } from '../../wire-protocol/readAnswer.js'
+import { parseResponse, parseResult, readText } from '../../wire-protocol/values/client/response/parse.js'
+import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
+import type { LazyResponseTypes } from '../extensions.js'
+import { NetworkError } from '../../shared/NetworkError.js'
+import { REFUSAL_MEDIA_TYPE, WIRE_VERSION_REFUSAL, parseRefusal } from '../../wire-protocol/refusal.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM } from '../../wire-protocol/wire/requestKind.js'
+import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
+import { getConnectionOptions } from './getConnectionOptions.js'
+import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
+import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
-import { ConnectionError } from '../ConnectionError.js'
-import { appendSessionParam, getSessionToken, setSessionToken } from '../../wire-protocol/client/session-registry.js'
-import { TELEFUNC_SESSION_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
+import type { CallAbort } from './CallAbort.js'
+import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
+import type { Session } from '../../wire-protocol/channel/client/Session.js'
+import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
   STATUS_CODE_SUCCESS,
   STATUS_CODE_THROW_ABORT,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_CODE_SHIELD_VALIDATION_ERROR,
   STATUS_BODY_MALFORMED_REQUEST,
+  STATUS_BODY_TOO_LARGE,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_BODY_SHIELD_VALIDATION_ERROR,
 } from '../../shared/constants.js'
 
-const method = 'POST'
+const ERROR_STATUSES = new Set<number>([
+  STATUS_CODE_THROW_ABORT,
+  STATUS_CODE_INTERNAL_SERVER_ERROR,
+  STATUS_CODE_SHIELD_VALIDATION_ERROR,
+  STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
+])
+
+/** What a proxy answers while it can't reach the server, such as during a restart. */
+const STATUS_CODES_SERVER_AWAY = new Set([502, 503, 504])
 
 async function makeHttpRequest(callContext: {
   telefuncUrl: string
   httpRequestBody: string | Blob
   telefunctionName: string
-  telefuncFilePath: string
-  headers: Record<string, string> | null
-  fetch: typeof globalThis.fetch | null
-  abortController: AbortController
+  telefuncFilePath?: string
+  headers: Record<string, string> | undefined
+  fetch: typeof globalThis.fetch | undefined
+  session: Session
+  abort: CallAbort
   channel: { transports: ChannelTransports }
   requestCloseHandlers: CloseHandler[]
+  usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
+  extensionLazyResponseTypes: LazyResponseTypes[]
+  callAgain: ClientReviverContext['callAgain']
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
+  if (callContext.usesChannels && !ClientConnection.codeLoaded) {
+    // Long calls sent first could hold all the browser's sockets to the host, which the download then waits for.
+    await callContext.abort.race(callContext.session.connectionsLoaded())
+  }
   const isBinaryFrame = typeof callContext.httpRequestBody !== 'string'
   const requestKind = isBinaryFrame ? REQUEST_KIND.BINARY : REQUEST_KIND.TEXT
-  const sessionToken = getSessionToken(callContext.telefuncUrl)
-  const fetchUrl = sessionToken ? appendSessionParam(callContext.telefuncUrl, sessionToken) : callContext.telefuncUrl
-  const requestUrl = getMarkedRequestUrl(fetchUrl, requestKind)
+  const requestUrl = callContext.session.requestUrl(requestKind)
   const contentType = isBinaryFrame ? { 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'text/plain' }
   const requestKindHeader = { [REQUEST_KIND_HEADER]: requestKind }
   let response: Response
   try {
-    const fetch = callContext.fetch ?? window.fetch
-    response = await fetch(requestUrl, {
-      method,
+    const fetch = callContext.fetch ?? globalThis.fetch
+    const request = fetch(requestUrl, {
+      method: 'POST',
       body: callContext.httpRequestBody,
       credentials: 'same-origin',
       headers: {
         ...contentType,
         ...requestKindHeader,
         ...callContext.headers,
-        ...(sessionToken ? { [TELEFUNC_SESSION_HEADER]: sessionToken } : undefined),
       },
-      signal: callContext.abortController.signal,
+      signal: callContext.abort.signal,
     })
-  } catch (err) {
-    if (callContext.abortController.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-    }
-    throw new ConnectionError()
+    response = await callContext.abort.race(request)
+  } catch (cause) {
+    if (callContext.abort.signal.aborted) throw cause
+    throw new NetworkError('No Server Connection', false, { cause })
   }
 
-  const statusCode = response.status
-  const newSessionToken = response.headers.get(TELEFUNC_SESSION_HEADER) ?? undefined
+  const status = response.status
+  const type = checkAnswer(response, callContext)
 
-  if (newSessionToken) setSessionToken(callContext.telefuncUrl, newSessionToken)
-
-  if (statusCode === STATUS_CODE_SUCCESS) {
-    const parsed = await parseResponse(response, callContext, callContext.connectionKey, callContext.channelIdleTimeout)
-    assertUsage(isObject(parsed) && 'ret' in parsed, wrongInstallation({ method, callContext }))
+  // The server named its session's home: the session's next requests name it.
+  const home = response.headers.get(SESSION_HOME_HEADER)
+  if (home) callContext.session.home = home
+  if (status === STATUS_CODE_SUCCESS) {
+    const parsed = await parseResponse(response, callContext, getConnectionOptions(callContext), type)
     return parsed.ret
-  } else if (statusCode === STATUS_CODE_THROW_ABORT) {
-    const responseBody = await response.text()
-    const parsed: unknown = parse(responseBody)
-    assertUsage(isObject(parsed) && 'ret' in parsed, wrongInstallation({ method, callContext }))
-    assert('abort' in parsed)
-    throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, (parsed as { ret: unknown }).ret)
-  } else if (statusCode === STATUS_CODE_INTERNAL_SERVER_ERROR) {
-    const errMsg = await getErrMsg(STATUS_BODY_INTERNAL_SERVER_ERROR, response, callContext)
-    throwBugError(errMsg)
-  } else if (statusCode === STATUS_CODE_SHIELD_VALIDATION_ERROR) {
-    const errMsg = await getErrMsg(
-      STATUS_BODY_SHIELD_VALIDATION_ERROR,
-      response,
-      callContext,
-      ' (if enabled: https://telefunc.com/log)',
-    )
-    throw new ShieldValidationError(errMsg)
-  } else if (statusCode === STATUS_CODE_MALFORMED_REQUEST) {
-    const responseBody = await response.text()
-    assertUsage(responseBody === STATUS_BODY_MALFORMED_REQUEST, wrongInstallation({ method, callContext }))
-    /* With Next.js 12: when renaming a `.telefunc.js` file the client makes a request with the new `.telefunc.js` name while the server is still serving the old `.telefunc.js` name. Seems like a race condition: trying again seems to fix the error.
-    // This should never happen as the Telefunc Client shouldn't make invalid requests
-    assert(false)
-    */
-    assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
-  } else {
-    assertUsage(
-      statusCode !== 404,
-      wrongInstallation({
-        reason: 'a 404 HTTP response',
-        method,
-        isNotInstalled: true,
-        callContext,
-      }),
-    )
+  }
+
+  const call = formatTelefuncId(callContext)
+  if (status === STATUS_CODE_TOO_LARGE) {
+    let body: string
+    try {
+      body = await callContext.abort.race(response.text())
+    } catch (cause) {
+      if (callContext.abort.signal.aborted) throw cause
+      proxyLimit(call)
+    }
+    if (!body.startsWith(STATUS_BODY_TOO_LARGE)) proxyLimit(call)
     assertUsage(
       false,
-      wrongInstallation({
-        reason: `a status code \`${statusCode}\` which Telefunc never returns`,
-        method,
-        callContext,
-      }),
+      `Send less data to ${call}, or raise config.maxPayloadSize (${body}), see https://telefunc.com/maxPayloadSize`,
     )
   }
+
+  const body = await readText(response, callContext.abort)
+  if (status === STATUS_CODE_THROW_ABORT) {
+    const parsed = parseResult(body, callContext, status)
+    throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, parsed.ret)
+  }
+  if (status === STATUS_CODE_INTERNAL_SERVER_ERROR && body === STATUS_BODY_INTERNAL_SERVER_ERROR) throwBugError()
+  if (status === STATUS_CODE_SHIELD_VALIDATION_ERROR) {
+    const issues = parseShieldIssues(body)
+    if (issues) throw makeShieldError(issues)
+  }
+  if (status === STATUS_CODE_MALFORMED_REQUEST && body === STATUS_BODY_MALFORMED_REQUEST) {
+    assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
+  }
+  assertUsage(
+    false,
+    `The answer to ${call} has an unexpected body for status ${status}. ` +
+      'Pass on the response of telefunc.serve() unchanged, see https://telefunc.com/serve',
+  )
 }
 
-// ===== Helpers =====
+function checkAnswer(response: Response, callContext: TelefuncId & { telefuncUrl: string }): string {
+  const { status } = response
+  const mime = mimeTypeOf(response)
+  const type = mime?.essence
+  const knownStatus = status === STATUS_CODE_SUCCESS || ERROR_STATUSES.has(status)
+  const inline = type === 'application/octet-stream' || type === 'text/event-stream'
+  const validType = type === 'text/plain' || (status === STATUS_CODE_SUCCESS && inline && response.body)
+  const used = response.bodyUsed || response.body?.locked
+  if (knownStatus && validType && !used) return type
 
-function wrongInstallation({
-  reason = 'an HTTP response body that Telefunc never generates',
-  callContext,
-  method,
-  isNotInstalled,
-}: {
-  reason?: string
-  isNotInstalled?: true
-  method: 'GET' | 'POST'
-  callContext: { telefuncUrl: string }
-}) {
-  let msg = [`Telefunc doesn't seem to be `]
-  if (!isNotInstalled) msg.push('(properly) ')
-  msg.push('installed on your server')
-  msg.push(...[`: the HTTP ${method} \`${callContext.telefuncUrl}\` request returned `, reason])
-  msg.push(`, see https://telefunc.com/install`)
-  return msg.join('')
+  response.body?.cancel().catch(() => {})
+  if (STATUS_CODES_SERVER_AWAY.has(status)) throw new NetworkError('No Server Connection', false)
+  const call = formatTelefuncId(callContext)
+  if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
+  assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
+  if (status === STATUS_CODE_WIRE_VERSION && mime?.essence === REFUSAL_MEDIA_TYPE) {
+    if (parseRefusal(mime.value).kind === 'reload') {
+      throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false, { needsReload: true })
+    }
+  }
+  if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
+    assertUsage(
+      false,
+      `The ${REQUEST_KIND_HEADER} header of ${call} is missing, invalid or conflicts with ${REQUEST_KIND_PARAM}. ` +
+        'Forward the request headers and URL unchanged, see https://telefunc.com/serve',
+    )
+  }
+  const answer = `The answer to ${call} was ${describeAnswer(response)}`
+  assertUsage(
+    knownStatus,
+    `${answer}. Telefunc doesn't seem to be installed at ${callContext.telefuncUrl}, see https://telefunc.com/install`,
+  )
+  assertUsage(
+    false,
+    `${answer}. Pass on the status, headers and body of telefunc.serve() unchanged, see https://telefunc.com/serve`,
+  )
 }
 
-async function getErrMsg(
-  errMsg: typeof STATUS_BODY_INTERNAL_SERVER_ERROR | typeof STATUS_BODY_SHIELD_VALIDATION_ERROR,
-  response: Response,
-  callContext: { telefuncUrl: string },
-  errMsgAddendum: ' (if enabled: https://telefunc.com/log)' | '' = '',
-) {
-  const responseBody = await response.text()
-  assertUsage(responseBody === errMsg, wrongInstallation({ method, callContext }))
-  return `${errMsg} — see server logs${errMsgAddendum}` as const
+function proxyLimit(call: string): never {
+  assertUsage(false, `Send less data to ${call}, or raise the limit of what is in front of Telefunc: it answered 413`)
+}
+
+function parseShieldIssues(body: string): ShieldIssue[] | null {
+  if (body === STATUS_BODY_SHIELD_VALIDATION_ERROR) return []
+  try {
+    const { error, issues }: { error: string; issues: ShieldIssue[] } = JSON.parse(body)
+    if (error === STATUS_BODY_SHIELD_VALIDATION_ERROR && Array.isArray(issues)) return issues
+  } catch {}
+  return null
 }

@@ -1,14 +1,11 @@
-import { serve, config } from 'telefunc'
+import { Telefunc } from 'telefunc/node'
 import { getUser } from '../../../auth/getUser'
 
-config.telefuncUrl = '/api/telefunc'
+const telefunc = new Telefunc()
 
 async function handler(request: Request) {
   const context = { user: getUser() }
-  const httpResponse = await serve({ request, context })
-  return new Response(httpResponse.body, {
-    status: httpResponse.statusCode,
-    headers: httpResponse.headers,
-  })
+  const response = await telefunc.serve({ request, context })
+  return response ?? new Response('Not found', { status: 404 })
 }
 export { handler as GET, handler as POST }

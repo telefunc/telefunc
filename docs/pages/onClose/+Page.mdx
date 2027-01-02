@@ -40,8 +40,8 @@ import { getContext } from 'telefunc'
 
 export async function* onAiPrompt(prompt: string) {
   const { onClose } = getContext()
-  onClose((err) => {
-    // Release resources, handle errors, cancel upstream work, ...
+  onClose(() => {
+    // Release resources and cancel upstream work.
   })
   for await (const message of ai.streamText({ prompt })) {
     yield message

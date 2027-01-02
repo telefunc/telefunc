@@ -15,9 +15,8 @@ function getTextContent(msg: UIMessage): string {
 
 function TanStackAIChat() {
   const { messages, sendMessage, isLoading, stop, clear } = useChat({
-    connection: {
-      connect: (messages, _data, signal) => withContext(onChat, { signal })(messages as UIMessage[]),
-    },
+    threadId: 'tanstack-ai-chat',
+    fetcher: ({ messages }, { signal }) => withContext(onChat, { signal })(messages),
   })
   const bottomRef = useRef<HTMLDivElement>(null)
 

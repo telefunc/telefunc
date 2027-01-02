@@ -45,6 +45,8 @@ async function hello({ name }) {
 
 The central aspect here is that `hello()` is always executed on the server side, which enables `hello()` to use server-side utilities such as SQL and ORMs.
 
+> A telefunction is always async: an `async` function, or an `async function*` to stream values (see <Link href="/stream" />).
+
 
 ## ORM & SQL
 
@@ -98,20 +100,17 @@ Telefunctions can also be used to mutate data:
 // CreateTodo.telefunc.js
 // Environment: server
 
-export { onNewTodo }
-
 import { shield } from 'telefunc'
 
 // We'll explain shield() later
-shield(onNewTodo, [shield.type.string])
-async function onNewTodo(text) {
+export const onNewTodo = shield(shield.type.string, async (text) => {
   // ORM
   const todoItem = new Task({ text })
   await todoItem.save()
 
   // SQL
   await execute('INSERT INTO todo_items VALUES (:text)', { text })
-}
+})
 ```
 
 ```jsx
@@ -167,7 +166,7 @@ async function hello({ name }) {
 
 import { hello } from './hello.telefunc.js'
 
-const { message } = await hello('Eva')
+const { message } = await hello({ name: 'Eva' })
 ```
 
 The `hello.telefunc.js` file is never loaded in the browser: instead Telefunc transforms `hello.telefunc.js` into the following:
@@ -179,12 +178,15 @@ import { __remoteTelefunctionCall } from 'telefunc/client'
 export const hello = (...args) => __remoteTelefunctionCall('/hello.telefunc.js', 'hello', args)
 ```
 
-When `hello('Eva')` is called in the browser-side, the following happens:
+When `hello({ name: 'Eva' })` is called in the browser-side, the following happens:
  1. On the browser-side, the `__remoteTelefunctionCall()` function makes an HTTP request to the server.
     ```
-    POST /_telefunc HTTP/1.1
+    POST /_telefunc?wire=9 HTTP/1.1
+    x-telefunc-request: txt
+
     {
-      "path": "/hello.telefunc.js:hello",
+      "file": "/hello.telefunc.js",
+      "name": "hello",
       "args": [{"name": "Eva"}]
     }
     ```
@@ -207,7 +209,7 @@ When `hello('Eva')` is called in the browser-side, the following happens:
     ```
     HTTP/1.1 200 OK
     {
-      "return": {
+      "ret": {
         "message": "Welcome Eva"
       }
     }
@@ -227,8 +229,9 @@ Anyone — not just your frontend — can remotely call your telefunctions.
 For example, anyone can call the `hello()` telefunction we've seen in the previous section by opening a Linux terminal and making this HTTP request:
 
 ```bash
-curl https://your-website.com/_telefunc --data '{
-   "path": "/hello.telefunc.js:hello",
+curl 'https://your-website.com/_telefunc?wire=9' -H 'x-telefunc-request: txt' --data '{
+   "file": "/hello.telefunc.js",
+   "name": "hello",
    "args": [{"name": "Elisabeth"}]
  }'
 ```
@@ -251,9 +254,10 @@ This `run()` telefunction essentially exposes the entire database to the world a
 anyone can make this HTTP request:
 
 ```bash
-curl https://your-website.com/_telefunc --data '{
-    "path": "/run.telefunc.js:run",
-    "args": ["SELECT login, password FROM users;"]
+curl 'https://your-website.com/_telefunc?wire=9' -H 'x-telefunc-request: txt' --data '{
+    "file": "/sql.telefunc.js",
+    "name": "run",
+    "args": ["SELECT 1"]
   }'
 ```
 
@@ -333,42 +337,21 @@ async function onLoad() {
 
 ## `shield()`
 
-Since telefunctions are public and can be called by anyone, you cannot assume anything about arguments. You can use `throw Abort()` to ensure the type of telefunction arguments:
+Since telefunctions are public and can be called by anyone, you cannot assume anything about arguments. Use `shield()` to ensure their type:
 
 ```js
 // CreateTodo.telefunc.js
 // Environment: server
 
-export async function onNewTodo(text) {
-  // ❌ This may throw:
-  // ```
-  // Uncaught TypeError: Cannot read properties of undefined (reading 'toUpperCase')
-  // ```
+import { shield } from 'telefunc'
+const t = shield.type
+
+export const onNewTodo = shield(t.string, async (text) => {
   // While the frontend may always call onNewTodo(text) with `typeof text === 'string'`,
   // because onNewTodo() is public, anyone can call onNewTodo(undefined) instead.
+  // ✅ shield() refuses that call: `text` is a string.
   text = text.toUpperCase()
-
-  // ✅ Ensures `text` is a string
-  if (typeof text !== 'string') {
-    throw Abort()
-  }
-  text = text.toUpperCase()
-}
-```
-
-For more convenience, you can use `shield()` instead:
-
-```js
-// CreateTodo.telefunc.js
-// Environment: server
-
-import { shield } from 'telefunc'
-const t = shield.type
-
-shield(onNewTodo, [t.string])
-export async function onNewTodo(text) {
-  // ...
-}
+})
 ```
 
 ```js
@@ -378,15 +361,16 @@ export async function onNewTodo(text) {
 import { shield } from 'telefunc'
 const t = shield.type
 
-shield(onNewTodo, [{ text: t.string, isCompleted: t.boolean }])
-export async function onNewTodo({ text, isCompleted }) {
+export const onNewTodo = shield({ text: t.string, isCompleted: t.boolean }, async ({ text, isCompleted }) => {
   // ...
-}
+})
 ```
 
-Not only does `shield()` call `throw Abort()` on your behalf, but it also infers the type of the arguments for TypeScript and IntelliSense.
+Invalid arguments throw `ShieldValidationError`. TypeScript and IntelliSense infer the argument types from the shield.
 
-<Link href="/shield#typescript-automatic">When using TypeScript, Telefunc can automatically generate `shield()` for each telefunction.</Link>
+> You can also use a [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, etc.), see <Link href="/shield" />.
+
+<Link href="/shield#typescript-automatic">When using TypeScript with Telefunc's Vite or Webpack plugin, you don't need `shield()`: Telefunc checks arguments against your types.</Link>
 
 
 ## Random telefunction calls
@@ -423,8 +407,7 @@ But you still need to use `throw Abort()` in order to protect the telefunction a
 
 import { getContext, Abort, shield } from 'telefunc'
 
-shield(onDelete, [shield.type.number])
-export async function onDelete(id) {
+export const onDelete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
 
   // onDelete() is public and anyone can call it without being an admin.
@@ -432,7 +415,7 @@ export async function onDelete(id) {
   if (!user.isAdmin) throw Abort()
 
   // ...
-}
+})
 ```
 
 ## Performance
@@ -447,14 +430,13 @@ For example, the following doesn't send a single byte of superfluous information
 // TodoList.telefunc.js
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { getContext, shield } from 'telefunc'
 
-shield(onTodoComplete, [shield.type.number])
-export async function onTodoComplete(id) {
+export const onTodoComplete = shield(shield.type.number, async (id) => {
   const { user } = getContext()
   await Task.update({ completed: true }).where({ id, author: user.id })
   // No data is returned: the HTTP response status code 200 is enough information for the client
-}
+})
 ```
 
 > With REST, because API endpoints are generic you often end up returning superfluous data.

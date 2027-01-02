@@ -1,6 +1,6 @@
 export { StreamToServer }
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   onEcho,
   onCollect,
@@ -11,6 +11,7 @@ import {
   onAbortMidStream,
   onAbortMidRelay,
   onLiveLoopback,
+  onIngest,
 } from './StreamToServer.telefunc'
 import { Abort, abort } from 'telefunc/client'
 
@@ -18,6 +19,13 @@ function StreamToServer() {
   const [result, setResult] = useState<string>('')
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => setHydrated(true), [])
+  const finishUploadRef = useRef<(() => void) | null>(null)
+
+  function ingest(source: UnderlyingDefaultSource<Uint8Array>, cutWireAtBytes?: number) {
+    const key = crypto.randomUUID()
+    void onIngest(new ReadableStream(source), key, cutWireAtBytes).catch(() => {})
+    setResult(JSON.stringify({ key }))
+  }
 
   return (
     <div id={hydrated ? 'hydrated' : undefined}>
@@ -40,7 +48,7 @@ function StreamToServer() {
         id="test-collect"
         onClick={async () => {
           setResult('')
-          const res = await onCollect(makeTextStream(['aaa', 'bb', 'cccc', 'd']))
+          const res = await onCollect(makeTextStream(['', 'aaa', 'bb', 'cccc', 'd']))
           setResult(JSON.stringify(res))
         }}
       >
@@ -212,10 +220,100 @@ function StreamToServer() {
       >
         Client abort(res)
       </button>
+      <h2>Uploads that end unusually</h2>
+
+      {[65, 40].map((mib) => (
+        <button
+          key={mib}
+          id={`test-one-large-chunk-${mib}`}
+          onClick={async () => {
+            setResult('')
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(mib * 1024 * 1024))
+                controller.close()
+              },
+            })
+            try {
+              const { totalBytes, chunkCount } = await onCollect(stream)
+              setResult(JSON.stringify({ totalBytes, chunkCount }))
+            } catch (err: any) {
+              setResult(JSON.stringify({ error: err?.message ?? 'unknown' }))
+            }
+          }}
+        >
+          One {mib} MiB chunk
+        </button>
+      ))}
+
+      <button
+        id="test-ingest-failing-source"
+        onClick={() => {
+          let pulls = 0
+          ingest({
+            pull(controller) {
+              if (pulls++ === 0) controller.enqueue(new Uint8Array(3))
+              else controller.error(new Error('upload-source-failure'))
+            },
+          })
+        }}
+      >
+        Upload whose source fails after a chunk
+      </button>
+
+      <button
+        id="test-ingest-endless"
+        onClick={() => {
+          ingest({
+            async pull(controller) {
+              await new Promise((r) => setTimeout(r, 50))
+              controller.enqueue(new Uint8Array(1024))
+            },
+          })
+        }}
+      >
+        Endless upload
+      </button>
+
+      <button
+        id="test-ingest-until-finish"
+        onClick={() => {
+          ingest({
+            start(controller) {
+              controller.enqueue(new Uint8Array(1))
+              finishUploadRef.current = () => {
+                controller.enqueue(new Uint8Array(1))
+                controller.close()
+              }
+            },
+          })
+        }}
+      >
+        Upload until Finish
+      </button>
+      <button
+        id="test-ingest-many-small"
+        onClick={() => {
+          let pulls = 0
+          ingest(
+            {
+              pull(controller) {
+                if (pulls++ === 20_000) controller.close()
+                else controller.enqueue(new Uint8Array(1024))
+              },
+            },
+            10_000 * 1024,
+          )
+        }}
+      >
+        Upload 20,000 chunks of 1 KiB, the server dropping the connection halfway
+      </button>
+      <button id="test-ingest-finish" onClick={() => finishUploadRef.current!()}>
+        Finish upload
+      </button>
     </div>
   )
 }
-
 function makeTextStream(chunks: string[]) {
   const encoder = new TextEncoder()
   let index = 0

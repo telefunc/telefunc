@@ -1,0 +1,11 @@
+// `pnpm preview:cloudflare`'s Worker (vite.config.ts).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "telefunc_test_playground-stream",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "main": "vike:server",
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
+  ]
+}

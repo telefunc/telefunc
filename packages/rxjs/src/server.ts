@@ -6,28 +6,25 @@ import type {
   ServerReplacerContext,
   ServerReviverContext,
 } from 'telefunc'
-import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
-import { Observable, Subject, config as rxjsConfig } from 'rxjs'
+import { isPeerGone, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import { type Observable, type Subject, isObservable, config as rxjsConfig } from 'rxjs'
 
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
-  wireSubject,
+  wireSourceSubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
+  isRxSubject,
   type ObservableContract,
   type SubjectContract,
   type ObservableMessage,
   type SubjectMessage,
-  type SubjectMetadata,
-  type ObservableMetadata,
 } from './shared.js'
 
-/** Module augmentation: declares inbound-data shields for rxjs values.
- *  The generateShield walker descends into `[TELEFUNC_SHIELDS]` to emit a `next` validator
- *  that fires on the server side where client-sent `msg.v` arrives (wireSubject / wireProxyObservable).
- *  Type-only — the property is never read at runtime — and server-only, because the shield generator
- *  runs server-side and no client code depends on the marker. */
+/** The type of what a page sends for a Subject or an Observable: `shield.read('next', value)` checks it. No value has
+ *  the field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {
     readonly [TELEFUNC_SHIELDS]: { next: T }
@@ -38,9 +35,9 @@ declare module 'rxjs' {
 }
 
 // Server-side: swallow ALL unhandled rxjs errors to prevent process crash.
-// Still log them so bugs are visible in server logs.
+// Still log them so bugs are visible in server logs: all but a peer that left, which Telefunc doesn't log either.
 rxjsConfig.onUnhandledError = (err) => {
-  console.error('[telefunc:rxjs] Unhandled rxjs error:', err)
+  if (!isPeerGone(err)) console.error('[telefunc:rxjs] Unhandled rxjs error:', err)
 }
 
 // === Server→client replacers ===
@@ -49,97 +46,42 @@ rxjsConfig.onUnhandledError = (err) => {
 const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   detect(value): value is Subject<unknown> {
-    return value instanceof Subject
+    return isRxSubject(value)
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
-    const metadata: SubjectMetadata = { channelId: channel.id }
-
-    // Server-returned Subject: client calls `.next()` on its proxy → the server's `wireSubject`
-    // receives those values via `msg.v`. Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
-
-    return {
-      metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
-    }
+    // What the client emits on its Subject is untrusted: validate.
+    return wireSourceSubject(subject, channel, context.shield)
   },
 }
 
 const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   detect(value): value is Observable<unknown> {
-    return value instanceof Observable
+    return isObservable(value)
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
-    const wire = wireSourceObservable(observable, channel)
-
-    const metadata: ObservableMetadata = { channelId: channel.id }
-    return {
-      metadata,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
-    }
+    return wireSourceObservable(observable, channel)
   },
 }
 
 // === Client→server revivers ===
+// What the client emits is untrusted: validate.
 
 const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
-  revive(metadata, context) {
-    const channel = context.createChannel<SubjectMessage, SubjectMessage>({ id: metadata.channelId })
-
-    const subject = new Subject<unknown>()
-    // Client-passed Subject arg: the client owns the Subject; server receives `msg.v` from it.
-    // Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
-
-    // Proxy side: Subject is per-request (created here). Propagate abort errors
-    // to local subscribers so the server function sees the error.
-    channel.onClose((err) => {
-      if (err) subject.error(err)
-    })
-
-    return {
-      value: subject,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
-    }
+  revive({ channelId }, context) {
+    const channel = context.createChannel<SubjectMessage, SubjectMessage>({ id: channelId })
+    return reviveSubject(channel, context.shield)
   },
 }
 
 const observableReviver: ReviverType<ObservableContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
-  revive(metadata, context) {
-    const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: metadata.channelId })
-    // Client-passed Observable arg: client emits → server's proxy receives via `msg.v`.
-    // Those arrivals are untrusted client data — validate.
-    const wire = wireProxyObservable(channel, context.validators)
-
-    return {
-      value: wire.observable,
-      async close() {
-        await wire.close()
-      },
-      abort(abortError) {
-        wire.abort(abortError.abortValue)
-      },
-    }
+  revive({ channelId }, context) {
+    const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: channelId })
+    return reviveObservable(channel, context.shield)
   },
 }
 
@@ -157,8 +99,8 @@ export const rxjsExtension = {
   responseTypes: [subjectReplacer, observableReplacer],
   requestTypes: [subjectReviver, observableReviver],
   shieldTypes: {
-    observable: (input: unknown) => input instanceof Observable,
-    subject: (input: unknown) => input instanceof Subject,
+    observable: isObservable,
+    subject: isRxSubject,
   },
 } satisfies TelefuncServerExtension
 

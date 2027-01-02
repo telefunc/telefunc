@@ -1,0 +1,265 @@
+import { Link } from '@brillout/docpress'
+import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
+
+<TelefuncStreamBeta />
+
+The `@telefunc/yjs` integration lets you return a [Yjs](https://yjs.dev) document from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
+
+<PoweredByTelefuncStream pkg="yjs" />
+
+
+## Install
+
+```bash
+npm install @telefunc/yjs @telefunc/room yjs y-protocols
+```
+
+That's it.
+
+> The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (e.g. a <Link href="/nestjs">NestJS</Link> server), add the corresponding import — `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
+
+
+## Example: collaborative editor
+
+A document lives in a <Link href="/room">room</Link>. Open it there, and say how your app loads and saves it:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
+import { Abort, getContext } from 'telefunc'
+
+export async function onOpenDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId), // null until the first save
+    save: (bytes) => db.docs.updateBytes(docId, bytes), // Your app already created the row
+  })
+  Doc.allow(doc, { edit: true })
+  return { doc }
+}
+```
+
+On the page, `doc` is a Yjs `Y.Doc`:
+
+```ts
+// Editor.ts
+// Environment: client
+
+import { onOpenDoc } from './Editor.telefunc'
+
+export async function mountEditor(docId: string) {
+  const { doc } = await onOpenDoc(docId)
+  const text = doc.getText('content')
+
+  render(text.toString())
+  text.observe(() => render(text.toString()))
+  helloButton.onclick = () => text.insert(0, 'Hello ')
+
+  // Call it when the user leaves the document: the last edits are still sent
+  return () => doc.leave()
+}
+```
+
+Everyone who opens the same `name` in the same room gets the same document. One room can hold many documents, such as the cards of a board, but always open a document in the same room.
+
+Your server runs `save` about two seconds after an edit and when the last user leaves. It gets the whole document, so one row per document is enough. Leave out `load` and `save` for a document that may be gone once nobody has it open.
+
+
+## Example: TipTap with carets
+
+To show who is writing where, `onOpenDoc()` also joins the <Link href="/room">room</Link> and returns `me`:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onOpenDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId),
+    save: (bytes) => db.docs.updateBytes(docId, bytes),
+  })
+  Doc.allow(doc, { edit: true })
+  Room.allow(room, { presence: true }) // [!code ++]
+  const me = await room.join({ meta: { name: user.name, color: user.color } }) // [!code ++]
+  return { doc } // [!code --]
+  return { doc, me } // [!code ++]
+}
+```
+
+Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know how to show. The name and color beside a caret come from the participant's `meta`.
+
+[TipTap](https://tiptap.dev) takes the document and its awareness in the collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+
+```tsx
+// RichEditor.tsx
+// Environment: client
+
+import { useEffect, useRef, useState } from 'react'
+import { useEditor, EditorContent } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import Collaboration from '@tiptap/extension-collaboration'
+import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import { close } from 'telefunc/client'
+import { onOpenDoc } from './Editor.telefunc'
+import { Connection } from './Connection'
+
+type Session = Awaited<ReturnType<typeof onOpenDoc>>
+
+// Render it with key={docId}
+export function RichEditor({ docId }: { docId: string }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const opening = useRef<Promise<Session>>(undefined)
+
+  // To open the document, and to reconnect
+  async function open() {
+    opening.current = onOpenDoc(docId)
+    setSession(await opening.current)
+  }
+
+  useEffect(() => {
+    void open()
+    return () => void opening.current?.then(close) // When the user leaves
+  }, [])
+
+  if (!session) return <p>Opening…</p>
+  return <Editor {...session} onReconnect={open} />
+}
+
+function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void }) {
+  const awareness = doc.awareness(me)
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit.configure({ undoRedo: false }), // Yjs brings its own
+        Collaboration.configure({ document: doc }),
+        CollaborationCaret.configure({ provider: { awareness } }),
+      ],
+    },
+    [awareness],
+  )
+
+  return (
+    <>
+      <Connection doc={doc} onReconnect={onReconnect} />
+      <EditorContent editor={editor} />
+    </>
+  )
+}
+```
+
+
+## Reconnect
+
+Telefunc reconnects by itself, and the user can go on writing meanwhile.
+
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document, with what the user wrote meanwhile:
+
+```tsx
+// Connection.tsx
+// Environment: client
+
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { NetworkError } from 'telefunc/client'
+import type { Doc } from '@telefunc/yjs'
+
+export function Connection({ doc, onReconnect }: { doc: Doc; onReconnect: () => void }) {
+  const [reason, setReason] = useState<Error | null>(null)
+  useEffect(() => doc.onClose(setReason), [doc])
+  const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
+  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
+  if (isClosed && reason instanceof NetworkError) return <button onClick={onReconnect}>Reconnect</button>
+  if (isClosed) return <p>This document was closed.</p>
+  if (!isConnected) return <p>You're offline</p>
+  return null
+}
+```
+
+To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link> or the call was aborted, and `null` if it was closed.
+
+
+## Control who can edit
+
+A page can read the document you return. It can edit it only if you allow it:
+
+```ts
+Doc.allow(doc, { edit: user.canEdit })
+```
+
+Pass functions to check while the document is open:
+
+```ts
+Doc.allow(doc, {
+  edit: () => canEdit(user, docId),
+  read: () => canOpen(user, docId),
+})
+```
+
+Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page. If either function throws `Abort(reason)`, everything the telefunction returned to that page closes with that reason.
+
+A change that the `edit` function refuses, or that is larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>, is undone on the page. To tell the user:
+
+```ts
+doc.onError(() => toast('Your last change was undone'))
+```
+
+### Moderate what people write
+
+To check a change before anyone else sees it, read `after`. It's the document as it would be with the change:
+
+```ts
+Doc.allow(doc, {
+  edit: ({ after }) => !hasBadWord(after.getText('content').toString()),
+})
+```
+
+The function can be asynchronous, for example to ask a moderation service. Changes from other people don't wait for it.
+
+
+## Close a document
+
+On a page, `doc.leave()` closes the document for that page only. On your server, `Doc.close()` closes it for everyone, and `Room.close()` closes a room with all its documents. Both save what isn't saved yet, and `save` doesn't run again after them. If a document can't be saved, they throw and leave it open. So close a document before you delete it:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
+
+  await Doc.close({ room: `doc:${docId}`, name: 'text' })
+  await db.docs.delete(docId)
+}
+```
+
+On connected pages, `doc.isClosed` becomes `true` and `doc.onClose()` gets `null`.
+
+To restore an older version, delete the contents of the open document and insert the old version. A page that was offline brings its edits back when it opens the same name again.
+
+
+## Run on multiple servers
+
+On a single server, there's nothing to set up. On multiple Node servers, install the <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link> backend and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+
+Opening or closing a document can wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for
+the store to come back.
+
+## See also
+
+- <Link href="/room" />
+- <Link href="/close" />
+- <Link href="/stream/scale" />

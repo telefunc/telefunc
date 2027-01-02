@@ -3,3 +3,4 @@
 /profiles/*.cpuprofile
 /certs/
 /benchmark-results/
+/.wrangler/

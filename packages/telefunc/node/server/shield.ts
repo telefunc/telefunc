@@ -1,545 +1,58 @@
 export { shield }
-export { shieldIsMissing }
-export { shieldApply }
-export { shieldToHumandReadable }
-export { registerShieldType }
-export { verifyOuter }
-export { shieldKey }
-export { logShieldError }
-export { buildShieldValidators }
-export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
-export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
 
-import { assert, assertUsage } from '../../utils/assert.js'
+import pc from '@brillout/picocolors'
+import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
-import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
-import { isPlainObject } from '../../utils/isPlainObject.js'
-import { isProduction } from '../../utils/isProduction.js'
-import { unique } from '../../utils/unique.js'
-import { get } from '../../utils/get.js'
-import { fromPathKey } from '../../utils/pathKey.js'
-import { isLazyFile, isLazyBlob } from '../../wire-protocol/LazyFile.js'
+import { builtin } from './shield/builtin.js'
+import type { Telefunction } from './types.js'
+import { assertSchema, isStandardSchema } from './shield/schema/assertSchema.js'
+import type { InferInputs, InferOutput, InferOutputs, ShieldArg } from './shield/schema/StandardSchema.js'
+import { wrapTelefunction } from './shield/callFromServer.js'
+import { telefunctionShields } from './shield/telefunction.js'
 
-/** The subset of `config.log.shieldErrors` that gates server-side logging of shield failures. */
-type ShieldLogConfig = { dev: boolean; prod: boolean }
+type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, unknown, never>
+/** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
+type ShieldedReturn<Return> = Return extends AsyncGenerator<infer Y, infer R, infer N>
+  ? AsyncGenerator<Y, R, N>
+  : Promise<Awaited<Return>>
 
-/** Context needed to format and gate a shield-error log at a per-call validation site. */
-type ShieldValidatorCtx = { telefunctionName: string; telefuncFilePath: string; shieldErrors: ShieldLogConfig }
-
-/** Structured shield-error detail — `logShieldError` owns the message formatting so every
- *  caller passes only the parts it has context for. */
-type ShieldErrorDetail = {
-  telefunctionName: string
-  telefuncFilePath: string
-  /** Describes what failed — e.g. "the arguments passed to the telefunction" or
-   *  "data validated by 'next'". Rendered verbatim. */
-  subject: string
-  /** The raw verifier output (human-readable breadcrumb). */
-  wrongType: string
-  /** Optional extra sentence appended before `wrongType` (e.g. JSON of arguments). */
-  extra?: string
-}
-
-/** Write a shield-error message to the server log, gated by `config.log.shieldErrors`.
- *  Single site owning the "Shield Validation Error:" prefix and message shape. */
-function logShieldError(detail: ShieldErrorDetail, shieldErrors: ShieldLogConfig): void {
-  if (!((shieldErrors.dev && !isProduction()) || (shieldErrors.prod && isProduction()))) return
-  const parts = [
-    `Shield Validation Error: ${detail.subject} on telefunction ${detail.telefunctionName}() (${detail.telefuncFilePath}) has the wrong type.`,
-  ]
-  if (detail.extra) parts.push(detail.extra)
-  parts.push(`Wrong type: ${detail.wrongType}`)
-  console.error(parts.join(' '))
-}
-
-/** Turn `{ name: shieldExpr }` entries into a `ShieldValidators` map where each validator
- *  runs `verifyOuter` and auto-logs on failure. Single source for per-call validator building
- *  — used by both the request-side reviver path and the response-side replacer path. */
-function buildShieldValidators(entries: Record<string, unknown[]>, ctx: ShieldValidatorCtx): ShieldValidators {
-  const validators: ShieldValidators = new Map()
-  for (const [name, shield] of Object.entries(entries)) {
-    validators.set(name, (...values) => {
-      const res = verifyOuter(shield, values)
-      if (res !== true) {
-        logShieldError(
-          {
-            telefunctionName: ctx.telefunctionName,
-            telefuncFilePath: ctx.telefuncFilePath,
-            subject: `data validated by '${name}'`,
-            wrongType: res,
-          },
-          ctx.shieldErrors,
-        )
-      }
-      return res
-    })
-  }
-  return validators
-}
-
-/** A shield validator — returns `true` on success, or a formatted error string on failure. */
-type ShieldValidator = (...values: unknown[]) => true | string
-/** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
-type ShieldValidators = Map<string, ShieldValidator>
-/** Request-local binding: per-value shield maps. Built once per request by walking the return value. */
-type ValueShields = WeakMap<object, ShieldMap>
-/** Raw shield metadata: one verifier tuple per named entry. */
-type ShieldMap = Record<string, unknown[]>
-
-const shieldKey = '__telefunc_shield'
-const isVerifierKey = '__telefunc_isVerifier'
-const isVerifierTupleKey = '__telefunc_isVerifierTuple'
-const returnShieldsKey = '__telefunc_returnShields'
-const argumentShieldsKey = '__telefunc_argumentShields'
-
-type ShieldOptions = { __autoGenerated?: boolean }
-
-const shield: {
-  <
-    A extends unknown[],
-    TelefunctionArguments extends [...A],
-    Telefunction extends (...args: TelefunctionArguments) => unknown,
-  >(
-    telefunction: Telefunction,
-    telefunctionShield: TelefunctionArguments,
-    options?: ShieldOptions,
-  ): Telefunction
-  <
-    A extends unknown[],
-    TelefunctionArguments extends [...A],
-    Telefunction extends (...args: TelefunctionArguments) => unknown,
-  >(
-    telefunctionShield: TelefunctionArguments,
-    telefunction: Telefunction,
-    options?: ShieldOptions,
-  ): Telefunction
-  type: typeof type
-} = function (arg1, arg2, options) {
-  let telefunction: Telefunction
-  let telefunctionShield: TelefunctionShield
-  if (isTelefunction(arg1)) {
-    assertShield(arg2, 'shield(telefunction, telefunctionShield)')
-    telefunction = arg1
-    telefunctionShield = arg2
-  } else if (isTelefunction(arg2)) {
-    assertShield(arg1, 'shield(telefunctionShield, telefunction)')
-    telefunction = arg2
-    telefunctionShield = arg1
-  } else {
-    assertUsage(false, '[shield(arg1, arg2)] Neither `arg1` nor `arg2` is a function, but one should be.')
-  }
-  installShield(telefunction, telefunctionShield, !!options?.__autoGenerated)
-  return telefunction
-}
-
-type Telefunction = Function
-
-function assertShield(
-  telefunctionShield: unknown,
-  shieldInvocation: 'shield(telefunction, telefunctionShield)' | 'shield(telefunctionShield, telefunction)',
-): asserts telefunctionShield is TelefunctionShield {
+/**
+ * Validate the arguments of a telefunction with Standard Schemas (Zod, Valibot, ArkType, ...), or with `shield.type`.
+ *
+ * The telefunction it returns validates the calls from a client and from the server. With Standard Schemas, the
+ * telefunction receives what the schemas parsed.
+ *
+ * https://telefunc.com/shield
+ */
+function shield<const ShieldArgs extends readonly [ShieldArg, ...ShieldArg[]], Return extends TelefunctionReturn>(
+  ...args: [...shieldArgs: ShieldArgs, handler: (this: void, ...args: InferOutputs<ShieldArgs>) => Return]
+): (...args: InferInputs<ShieldArgs>) => ShieldedReturn<Return>
+function shield(...args: unknown[]): Function {
+  const schemas = args.slice(0, -1)
+  const handler = args.at(-1)
   assertUsage(
-    Array.isArray(telefunctionShield) || isVerifierTuple(telefunctionShield),
-    [
-      `[${shieldInvocation.replace('telefunctionShield', 'args')}]`,
-      '`args` should be an array.',
-      `Example of correct usage: \`${shieldInvocation.replace('telefunctionShield', '[shield.type.string]')}\`.`,
-      `Example of wrong usage: \`${shieldInvocation.replace('telefunctionShield', 'shield.type.string')}\`.`,
-    ].join(' '),
-  )
-}
-
-function isTelefunction(thing: unknown): thing is Telefunction {
-  return isCallable(thing) && !isVerifier(thing)
-}
-
-function installShield(telefunction: Function, telefunctionShield: any, generated: boolean) {
-  const installedShield = (telefunction as any as Record<any, unknown>)[shieldKey as any]
-  if (installedShield && generated) {
-    // another shield is already installed, so not installing generated shield
-    return
-  }
-  ;(telefunction as any as Record<any, unknown>)[shieldKey as any] = telefunctionShield
-}
-
-function shieldIsMissing(telefunction: Telefunction): boolean {
-  const telefunctionShield = getTelefunctionShield(telefunction)
-  return telefunctionShield === null
-}
-
-function shieldApply(telefunction: Telefunction, args: unknown[]): true | string {
-  const telefunctionShield = getTelefunctionShield(telefunction)
-  assert(telefunctionShield !== null)
-  return verifyOuter(telefunctionShield, args)
-}
-
-type TelefunctionShield = unknown[] | Verifier
-function getTelefunctionShield(telefunction: Telefunction): TelefunctionShield | null {
-  return (telefunction as any)[shieldKey] || null
-}
-
-function shieldToHumandReadable(telefunctionShield: TelefunctionShield): string {
-  return StringBetter(telefunctionShield)
-}
-// Like `String()` but with support for objects and arrays
-function StringBetter(thing: unknown): string {
-  if (isPlainObject(thing)) {
-    let str = ''
-    const entries = Object.entries(thing)
-    entries.forEach(([key, val], i) => {
-      str += `${String(key)}:${StringBetter(val)}`
-      const isLast = i === entries.length - 1
-      if (!isLast) {
-        str += ','
-      }
-    })
-    str = `{${str}}`
-    return str
-  }
-  if (Array.isArray(thing)) {
-    return `[${thing.map((el) => StringBetter(el)).join(',')}]`
-  }
-  return String(thing)
-}
-
-function verifyOuter(verifier: unknown, args: unknown): true | string {
-  assert(Array.isArray(args))
-  if (Array.isArray(verifier)) {
-    verifier = shield.type.tuple(...verifier)
-    assert(isVerifierTuple(verifier))
-  }
-  if (isVerifierTuple(verifier)) {
-    return verifyRecursive(verifier, args, '[root]')
-  }
-  assert(false)
-}
-function verifyRecursive(verifier: unknown, arg: unknown, breadcrumbs: string): true | string {
-  assert(breadcrumbs.startsWith('[root]'))
-
-  if (isVerifier(verifier)) {
-    return verifier(arg, breadcrumbs)
-  }
-
-  if (isPlainObject(verifier)) {
-    const obj = verifier
-    return verifyObject(obj, arg, breadcrumbs)
-  }
-
-  if (verifier === undefined) {
-    return (shield.type.const(undefined) as any as Verifier)(arg, breadcrumbs)
-  }
-
-  const errorPrefix = `[shield()] Bad shield definition: ${breadcrumbs}`
-  const errorSuffix = `See https://telefunc.com/shield`
-  assertUsage(
-    !Array.isArray(verifier),
-    errorPrefix +
-      ' is a plain JavaScript array which is forbidden: use `shield.type.tuple()` instead of `[]`. ' +
-      errorSuffix,
+    isCallable<Telefunction>(handler) && !isStandardSchema(handler),
+    `[shield()] The last argument should be the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   assertUsage(
-    false,
-    `${errorPrefix} is \`${getTypeName(
-      verifier,
-    )}\` which is forbidden. Always use \`shield.type[x]\` or a plain JavaScript Object. ${errorSuffix}`,
+    schemas.length > 0,
+    '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
+  assertUsage(
+    !telefunctionShields.get(handler)?.schemas,
+    '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
+  )
+  assertSchemas(schemas)
+  return wrapTelefunction({ handler, schemas })
 }
 
-function verifyObject(obj: Record<string, unknown>, arg: unknown, breadcrumbs: string): true | string {
-  if (!isPlainObject(arg)) {
-    return errorMessage(breadcrumbs, getTypeName(arg), 'object')
-  }
-  for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
-    const res = verifyRecursive(obj[key], arg[key], `${breadcrumbs} > [object: value of key \`${key}\`]`)
-    if (res !== true) {
-      return res
-    }
-  }
-  return true
+shield.type = builtin
+
+namespace shield {
+  /** The validated TypeScript type of a schema, a `shield.type.*` validator, or a `{ field: schema }` map. */
+  export type infer<T extends ShieldArg> = InferOutput<T>
 }
 
-const type = (() => {
-  const or = <T extends unknown[]>(...elements: T): T[number] => {
-    const verifier = (input: unknown, breadcrumbs: string) => {
-      const typeTargets = elements.map((el) => verifyRecursive(el, input, `${breadcrumbs}`))
-      if (typeTargets.includes(true)) {
-        return true
-      }
-      return `${breadcrumbs} is of wrong type`
-    }
-    markVerifier(verifier)
-    verifier.toString = () => elements.map((el) => StringBetter(el)).join('|')
-    return verifier as any
-  }
-  const tuple = <T extends unknown[]>(...elements: T): T => {
-    const verifier = (input: unknown, breadcrumbs: string) => {
-      if (!Array.isArray(input)) {
-        return errorMessage(breadcrumbs, getTypeName(input), 'tuple')
-      }
-      const errorMessages = [...Array(Math.max(input.length, elements.length)).keys()]
-        .map((i) =>
-          verifyRecursive(
-            i > elements.length - 1 ? type.const(undefined) : elements[i],
-            input[i],
-            `${breadcrumbs} > [tuple: element ${i}]`,
-          ),
-        )
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
-      }
-      return errorMessages[0]!
-    }
-    markVerifier(verifier)
-    markVerifierTuple(verifier)
-    verifier.toString = () => StringBetter(elements)
-    return verifier as any
-  }
-  const array = <T>(arrayType: T): T[] => {
-    const verifier = (input: unknown, breadcrumbs: string) => {
-      if (!Array.isArray(input)) {
-        return errorMessage(breadcrumbs, getTypeName(input), 'array')
-      }
-      const errorMessages = input
-        .map((_, i) => verifyRecursive(arrayType, input[i], `${breadcrumbs} > [array element ${i}]`))
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
-      }
-      return errorMessages[0]!
-    }
-    markVerifier(verifier)
-    verifier.toString = () => {
-      let s = StringBetter(arrayType)
-      if (s.includes(',')) {
-        s = `(${s})`
-      }
-      s = `${s}[]`
-      return s
-    }
-    return verifier as any
-  }
-  const object = <T>(objectType: T): Record<string, T> => {
-    const verifier = (input: unknown, breadcrumbs: string) => {
-      if (typeof input !== 'object' || input === null || input.constructor !== Object) {
-        return errorMessage(breadcrumbs, getTypeName(input), 'object')
-      }
-      const errorMessages = Object.entries(input)
-        .map(([key, val]) => verifyRecursive(objectType, val, `${breadcrumbs} > [object: value of key \`${key}\`]`))
-        .filter((res) => res !== true)
-      if (errorMessages.length === 0) {
-        return true
-      }
-      return errorMessages[0]!
-    }
-    markVerifier(verifier)
-    verifier.toString = () => {
-      let s = StringBetter(objectType)
-      if (s.includes(',')) {
-        s = `(${s})`
-      }
-      s = `Record<string, ${s}}`
-      return s
-    }
-    return verifier as any
-  }
-
-  const const_ = <T extends Readonly<number> | Readonly<string> | Readonly<boolean> | undefined | null>(val: T): T => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      input === val ? true : errorMessage(breadcrumbs, String(input), String(val))
-    markVerifier(verifier)
-    verifier.toString = () => StringBetter(val)
-    return verifier as any
-  }
-
-  const string = ((): string => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      typeof input === 'string' ? true : errorMessage(breadcrumbs, getTypeName(input), 'string')
-    markVerifier(verifier)
-    verifier.toString = () => 'string'
-    return verifier as any
-  })()
-  const number = ((): number => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      typeof input === 'number' ? true : errorMessage(breadcrumbs, getTypeName(input), 'number')
-    markVerifier(verifier)
-    verifier.toString = () => 'number'
-    return verifier as any
-  })()
-  const boolean = ((): boolean => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      input === true || input === false ? true : errorMessage(breadcrumbs, getTypeName(input), 'boolean')
-    markVerifier(verifier)
-    verifier.toString = () => 'boolean'
-    return verifier as any
-  })()
-  const date = ((): Date => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      typeof input === 'object' && input !== null && input.constructor === Date
-        ? true
-        : errorMessage(breadcrumbs, getTypeName(input), 'date')
-    markVerifier(verifier)
-    verifier.toString = () => 'date'
-    return verifier as any
-  })()
-  const file = ((): File => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      isLazyFile(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'file')
-    markVerifier(verifier)
-    verifier.toString = () => 'file'
-    return verifier as any
-  })()
-  const blob = ((): Blob => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      isLazyBlob(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'blob')
-    markVerifier(verifier)
-    verifier.toString = () => 'blob'
-    return verifier as any
-  })()
-  const readableStream = ((): ReadableStream => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      input instanceof ReadableStream ? true : errorMessage(breadcrumbs, getTypeName(input), 'readableStream')
-    markVerifier(verifier)
-    verifier.toString = () => 'readableStream'
-    return verifier as any
-  })()
-  const function_ = ((): Function => {
-    const verifier = (input: unknown, breadcrumbs: string) =>
-      isCallable(input) ? true : errorMessage(breadcrumbs, getTypeName(input), 'function')
-    markVerifier(verifier)
-    verifier.toString = () => 'function'
-    return verifier as any
-  })()
-  const any = ((): any => {
-    const verifier = () => true as const
-    markVerifier(verifier)
-    verifier.toString = () => 'any'
-    return verifier as any
-  })()
-  // Matches TypeScript's `never`: no runtime value is permitted. Emitted by the generator
-  // for positions whose type resolves to `never` (e.g. `ChannelData<never>` when a direction
-  // is disabled). A malicious non-TS client bypassing the typed API gets rejected here.
-  const never_ = ((): never => {
-    const verifier = (input: unknown, breadcrumbs: string) => errorMessage(breadcrumbs, getTypeName(input), 'never')
-    markVerifier(verifier)
-    verifier.toString = () => 'never'
-    return verifier as unknown as never
-  })()
-
-  return {
-    string,
-    number,
-    boolean,
-    date,
-    file,
-    blob,
-    readableStream,
-    function: function_,
-    array,
-    object,
-    or,
-    tuple,
-    const: const_,
-    optional: <T>(param: T): T | undefined => or(param, const_(undefined)),
-    nullable: <T>(param: T): T | null => or(param, const_(null)),
-    any,
-    never: never_,
-  }
-})()
-shield.type = type
-
-function registerShieldType(name: string, verify: (input: unknown) => boolean) {
-  const verifier = (input: unknown, breadcrumbs: string) =>
-    verify(input) ? true : errorMessage(breadcrumbs, getTypeName(input), name)
-  markVerifier(verifier)
-  verifier.toString = () => name
-  const typeBag: Record<string, unknown> = type
-  typeBag[name] = verifier
-}
-
-function errorMessage(breadcrumbs: string, is: string, should: string) {
-  return `${breadcrumbs} is \`${is}\` but should be \`${should}\`.`
-}
-
-type Verifier = ((input: unknown, breadcrumbs: string) => true | string) & {
-  [isVerifierKey]?: true
-  [isVerifierTupleKey]?: true
-}
-
-function isVerifier(thing: unknown): thing is Verifier {
-  return (thing as any) && (thing as any)[isVerifierKey] === true
-}
-function markVerifier(verifier: Verifier) {
-  assert(isCallable(verifier))
-  verifier[isVerifierKey] = true
-}
-
-function isVerifierTuple(thing: unknown): thing is Verifier {
-  return isVerifier(thing) && thing[isVerifierTupleKey] === true
-}
-function markVerifierTuple(verifier: Verifier) {
-  verifier[isVerifierTupleKey] = true
-}
-
-function getTypeName(thing: unknown): string {
-  if (thing === null) {
-    return 'null'
-  }
-  if (thing === undefined) {
-    return 'undefined'
-  }
-
-  if (typeof thing === 'object') {
-    assert(thing !== null)
-    if (thing.constructor === Date) {
-      return 'date'
-    }
-    if (isLazyFile(thing)) {
-      return 'file'
-    }
-    if (isLazyBlob(thing)) {
-      return 'blob'
-    }
-    if (thing instanceof ReadableStream) {
-      return 'readableStream'
-    }
-    if (Array.isArray(thing)) {
-      return 'array'
-    }
-  }
-
-  return typeof thing
-}
-
-// === Return & argument shields ===
-
-/** Called by generated code at module load — stores return shield metadata on the telefunction.
- *  `shields` maps each shielded path in the return value to a named map of verifier tuples. */
-function __applyReturnShields(fn: Function, shields: Record<string, ShieldMap>) {
-  ;(fn as any)[returnShieldsKey] = shields
-}
-
-/** Called by generated code at module load — stores argument shield metadata on the telefunction.
- *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of verifier tuples. */
-function __applyArgumentShields(fn: Function, shields: Record<string, ShieldMap>) {
-  ;(fn as any)[argumentShieldsKey] = shields
-}
-
-/** Called at runtime after a telefunction returns — walks the return tree and resolves the telefunction's
- *  shield metadata into per-value bindings. The serializer looks up values in this map during replacement. */
-function resolveReturnShields(result: unknown, telefunction: Function): ValueShields {
-  const valueShields: ValueShields = new WeakMap()
-  const shields: Record<string, ShieldMap> | undefined = (telefunction as any)[returnShieldsKey]
-  if (!shields) return valueShields
-  for (const [pathKey, shieldMap] of Object.entries(shields)) {
-    const target = pathKey === '' ? result : get(result, fromPathKey(pathKey))
-    if (isObjectOrFunction(target)) valueShields.set(target, shieldMap)
-  }
-  return valueShields
-}
-
-/** Returns the telefunction's argument shield map (path → ShieldMap), or undefined if none declared.
- *  Consumed by the request-side reviver to build per-path validators at revive time. */
-function getArgumentShields(telefunction: Function): Record<string, ShieldMap> | undefined {
-  return (telefunction as any)[argumentShieldsKey]
+function assertSchemas(schemas: unknown[]): asserts schemas is ShieldArg[] {
+  for (const [i, schema] of schemas.entries()) assertSchema(schema, `argument ${i}`)
 }

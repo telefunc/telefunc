@@ -1,11 +1,10 @@
 export { pluginBuildEntry }
+export { getServerProductionEntryCode }
 
 import { serverProductionEntryPlugin } from '@brillout/vite-plugin-server-entry/plugin'
 import type { Plugin } from 'vite'
 import { projectInfo } from '../../../utils/projectInfo.js'
 import { VIRTUAL_FILE_ENTRY_ID } from './pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
-import { config } from '../../server/serverConfig.js'
-import { assertManifest, type Manifest } from '../../server/runTelefunc/loadTelefuncFilesUsingVite/assertManifest.js'
 
 function pluginBuildEntry(): Plugin[] {
   return [
@@ -19,7 +18,7 @@ function pluginBuildEntry(): Plugin[] {
 }
 
 function getServerProductionEntryCode() {
-  const telefuncManifest = getTelefuncManifest()
+  const telefuncManifest = { version: projectInfo.projectVersion }
 
   const importerCode = [
     `import { setTelefuncLoaders } from 'telefunc/__internal/loadBuildEntry';`,
@@ -31,13 +30,4 @@ function getServerProductionEntryCode() {
     '',
   ].join('\n')
   return importerCode
-}
-
-function getTelefuncManifest(): Manifest {
-  const manifest = {
-    version: projectInfo.projectVersion,
-    config,
-  }
-  assertManifest(manifest)
-  return manifest
 }

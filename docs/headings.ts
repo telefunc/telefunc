@@ -27,7 +27,7 @@ const categories = [
   'Miscellaneous',
 ] as const satisfies Config['categories']
 
-const headingsDetached = [...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
+const headingsDetached = [...migrations(), ...misc(), ...guidesMore()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
   {
@@ -35,12 +35,6 @@ const headings = [
     title: 'Learn',
     titleIcon: iconEyes,
     color: '#bd55dd',
-    titleIconStyle: {
-      width: 30,
-      height: 30,
-      position: 'relative',
-      top: -2,
-    },
   },
   {
     level: 2,
@@ -97,6 +91,11 @@ const headings = [
     level: 2,
     title: 'React Router',
     url: '/react-router',
+  },
+  {
+    level: 2,
+    title: 'NestJS',
+    url: '/nestjs',
   },
   {
     level: 4,
@@ -156,13 +155,18 @@ const headings = [
   },
   {
     level: 2,
-    title: '`@telefunc/tanstack-query`',
-    url: '/tanstack-query',
+    title: '`@telefunc/live`',
+    url: '/live',
   },
   {
     level: 2,
     title: '`@telefunc/rxjs`',
     url: '/rxjs',
+  },
+  {
+    level: 2,
+    title: '`@telefunc/yjs`',
+    url: '/yjs',
   },
   {
     level: 4,
@@ -183,7 +187,6 @@ const headings = [
     title: 'API',
     titleIcon: iconGear,
     color: '#80c1db',
-    menuModalFullWidth: true,
   },
   {
     level: 4,
@@ -217,7 +220,7 @@ const headings = [
     level: 2,
     title: '`shield()`',
     url: '/shield',
-    sectionTitles: ['TypeScript - Automatic', 'TypeScript - Manual'],
+    sectionTitles: ['TypeScript - Automatic'],
   },
   {
     level: 4,
@@ -271,6 +274,12 @@ const headings = [
   },
   {
     level: 2,
+    titleInNav: '`broadcast`',
+    title: '`broadcast` (config)',
+    url: '/broadcast-config',
+  },
+  {
+    level: 2,
     title: '`fetch`',
     url: '/fetch',
   },
@@ -296,6 +305,11 @@ const headings = [
     url: '/log',
   },
   {
+    level: 2,
+    title: '`maxPayloadSize`',
+    url: '/maxPayloadSize',
+  },
+  {
     level: 4,
     title: 'Server Middleware',
   },
@@ -311,6 +325,15 @@ const headings = [
   },
   {
     level: 4,
+    title: 'Client',
+  },
+  {
+    level: 2,
+    title: '`createClient()`',
+    url: '/createClient',
+  },
+  {
+    level: 4,
     title: 'Stream',
   },
   {
@@ -318,6 +341,27 @@ const headings = [
     title: '`Channel`',
     url: '/channel',
     sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`'],
+  },
+  {
+    level: 2,
+    title: '`Room`',
+    url: '/room',
+    sectionTitles: [
+      'Create and join a room',
+      "Show who's in the room",
+      'Send a message to everyone',
+      'Show cursors and selections',
+      'Send a private message',
+      'Control who can join and post',
+      'Stream audio or video',
+      'Run on multiple servers',
+      'Methods',
+    ],
+  },
+  {
+    level: 2,
+    title: '`Room` config',
+    url: '/room-config',
   },
   {
     level: 2,
@@ -344,6 +388,17 @@ const headings = [
     url: '/babel-plugin',
   },
 ] as const satisfies HeadingDefinition[]
+
+function migrations() {
+  return (
+    [
+      {
+        title: '`provideTelefuncContext()` Migration',
+        url: '/migration/provideTelefuncContext',
+      },
+    ] as const
+  ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
+}
 
 function misc() {
   return (
@@ -372,6 +427,10 @@ function misc() {
         title: '❌ Non-function exports',
         url: '/warning/non-function-export',
       },
+      {
+        title: '❌ Multiple versions',
+        url: '/warning/version-mismatch',
+      },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
 }
@@ -390,6 +449,10 @@ function guidesMore() {
       {
         title: '`@telefunc/redis`',
         url: '/redis',
+      },
+      {
+        title: '`@telefunc/postgres`',
+        url: '/postgres',
       },
     ] as const
   ).map((h) => ({ ...h, category: 'Guides (more)' as const })) satisfies HeadingDetachedDefinition[]

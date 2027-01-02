@@ -11,29 +11,24 @@ import { ConfigWhereServer, TelefuncStreamBeta } from '../../components'
 import { config } from 'telefunc'
 
 config.channel = {
-  reconnectTimeout: 60_000,             // Hold channels open after disconnect (ms)
-  idleTimeout: 60_000,                  // Keep connection alive after last channel closes (ms)
-  pingInterval: 5_000,                  // Client ping interval (ms)
-  connectTtl: 5_000,                    // Wait for client to connect to new channel (ms)
-
-  // Text buffers
-  serverReplayBuffer: 262_144,          // Server replay buffer for text frames (bytes)
-  clientReplayBuffer: 1_048_576,        // Client replay buffer for text frames (bytes)
-  bufferLimit: 524_288,                 // Per-peer buffer for text messages (bytes)
-
-  // Binary buffers — separate budget so binary can never evict text
-  serverReplayBufferBinary: 2_097_152,  // Server replay buffer for binary frames (bytes)
-  clientReplayBufferBinary: 2_097_152,  // Client replay buffer for binary frames (bytes)
-  bufferLimitBinary: 2_097_152,         // Per-peer buffer for binary messages (bytes)
+  reconnectTimeout: 60_000,  // Hold channels open after disconnect (ms)
+  pingInterval: 5_000,       // Client ping interval (ms)
+  connectTtl: 15_000,        // Wait for client to connect to new channel (ms)
+  allowedOrigins: [],        // Extra origins allowed to open a WebSocket
+  maxMemory: '1g',           // Shared buffer budget (example; default: 25% of RAM, 64 MiB on Cloudflare)
+  maxChannelMemory: '320m',  // Per-channel buffer budget within maxMemory (bytes or e.g. '320m')
 }
 ```
 
 > This is the **server-side** `config.channel` — a separate object from the **client-side** <Link href="/transport"><code>config.channel.transports</code></Link> (`telefunc/client`).
 
+> `maxMemory` defaults to 25% of available process memory (`64 MiB` on Cloudflare), shared across all open channels. `maxChannelMemory` caps a single channel (`'320m'` by default). When a channel's buffer is full, `send()` waits for room; calling `send()` again without awaiting it, or sending a single message larger than the budget, rejects with `ChannelOverflowError` and leaves the channel open.
+
 > **What to tune**: the defaults suit typical stream use cases; tune these only if you run into one of the issues below:
-> - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout` (how long the server holds a channel open while a client is gone).
-> - `ChannelOverflowError` while a peer is briefly offline → raise `bufferLimit`/`bufferLimitBinary`, or apply backpressure by `await`-ing your `send()`s.
-> - Want reconnects to replay more history → raise the replay buffers; lower them to cap memory.
+> - Slow/flaky clients dropping with `NetworkError` (`isChannel: true`) → raise `reconnectTimeout`.
+> - `ChannelOverflowError` → `await` your `send()` calls for backpressure, or raise `maxChannelMemory` / `maxMemory` for larger messages.
+> - Want to use less memory → lower `maxMemory`.
+> - Cross-origin WebSocket clients → see <Link href="/transport#websocket" />.
 
 <ConfigWhereServer />
 

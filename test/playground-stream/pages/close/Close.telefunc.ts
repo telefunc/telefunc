@@ -1,20 +1,34 @@
 export {
+  onServerClose,
   onMixedForClose,
   onCloseGen,
   onIdleGen,
   onCloseStream,
   onCloseChannel,
+  onKeptChannel,
+  onChannelTheServerCloses,
+  onAbortedChannel,
+  onCloseUnreturned,
   onCloseFn,
   onCloseChannelOnClose,
   onCloseStreamAndChannelOnClose,
   onClosePassedFnOnClose,
   onGcPassedFnOnClose,
+  onEditDocument,
 }
 
 import { EventEmitter } from 'node:events'
-import { Channel, getContext } from 'telefunc'
+import { BroadcastChannel, Channel, getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { sleep } from '../../sleep'
+import { keepReachable } from '../keepReachable'
+
+async function* onServerClose() {
+  const { close, signal } = getContext()
+  yield 'snapshot'
+  void close()
+  await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+}
 
 // ── Targeted single-type telefunctions ─────────────────────────────
 
@@ -99,6 +113,59 @@ async function onCloseChannel() {
   return ch.client
 }
 
+/** cleanupState: keptChannel = 'open' once its page's wire reached the server, then its onClose error's name, or 'none'. */
+async function onKeptChannel() {
+  const ch = new Channel<never, never>()
+  cleanupState.keptChannel = 'pending'
+  ch.onOpen(() => {
+    cleanupState.keptChannel = 'open'
+  })
+  ch.onClose((err) => {
+    cleanupState.keptChannel = err ? err.name : 'none'
+  })
+  return ch.client
+}
+
+/** cleanupState: channelTheServerCloses = 'closing' once the server's close() has the page's acknowledgement and its
+ *  own cleanup ran, then what that close() resolved with: its error's name, or 'null'. */
+async function onChannelTheServerCloses() {
+  const ch = new Channel<never, never>()
+  cleanupState.channelTheServerCloses = 'pending'
+  ch.onOpen(() => void closeAndRecord())
+  ch.onClose(() => {
+    cleanupState.channelTheServerCloses = 'closing'
+  })
+  async function closeAndRecord() {
+    const err = await ch.close({ timeout: 30_000 })
+    cleanupState.channelTheServerCloses = err ? err.name : 'null'
+  }
+  return ch.client
+}
+
+async function onAbortedChannel() {
+  const ch = new Channel<never, never>()
+  ch.abort('before-return')
+  return ch.client
+}
+
+/** Closes a `Channel` and a `BroadcastChannel` this telefunction never returns: how long each `close()` takes, and
+ *  what its `onClose` receives. */
+async function onCloseUnreturned() {
+  const closeOf = async (channel: Channel<never, never> | BroadcastChannel) => {
+    let onCloseErr = 'not-fired'
+    channel.onClose((err) => {
+      onCloseErr = err ? err.message : 'none'
+    })
+    const start = performance.now()
+    await channel.close()
+    return { ms: Math.round(performance.now() - start), onCloseErr }
+  }
+  return {
+    channel: await closeOf(new Channel<never, never>()),
+    broadcast: await closeOf(new BroadcastChannel({ key: `close-unreturned:${crypto.randomUUID()}` })),
+  }
+}
+
 async function onCloseFn(callback: () => void) {
   callback()
   cleanupState.closeFn_cbCalled = 'true'
@@ -151,10 +218,11 @@ async function onClosePassedFnOnClose(callback: () => void) {
   cleanupState.closePassedFnOnClose_callbackCalled = 'false'
   callback()
   cleanupState.closePassedFnOnClose_callbackCalled = 'true'
+  const release = keepReachable(callback)
   getContext().onClose(() => {
+    release()
     cleanupState.closePassedFnOnClose_contextOnClose = 'fired'
   })
-  return { callback }
 }
 
 /**
@@ -231,4 +299,17 @@ async function onMixedForClose(callback: (msg: string) => void) {
   }
 
   return { generator, stream, channel: ch.client, fn }
+}
+
+/** Opens the document for editing, releasing its lock once the request is over. */
+async function onEditDocument() {
+  getContext().onClose(async () => {
+    await releaseLock()
+  })
+  return { text: 'Draft' }
+}
+
+/** The lock server is down. */
+async function releaseLock() {
+  throw new Error('Could not release the lock')
 }

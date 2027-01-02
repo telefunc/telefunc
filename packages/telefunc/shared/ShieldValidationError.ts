@@ -1,21 +1,25 @@
 export { ShieldValidationError, isShieldValidationError }
+export type { ShieldIssue }
 
-const shieldValidationErrorBrand = Symbol.for('telefunc.ShieldValidationError')
+import { markErrorClass } from './markErrorClass.js'
+
+type ShieldIssue = { argument: number; path: (string | number)[]; message: string }
 
 class ShieldValidationError extends Error {
-  readonly [shieldValidationErrorBrand] = true as const
+  /** The issues reported by schemas passed to `shield()`, empty for other refusals. */
+  readonly issues: ShieldIssue[]
 
-  constructor(message: string) {
+  constructor(message: string, issues: ShieldIssue[] = []) {
     super(message)
     Object.setPrototypeOf(this, new.target.prototype)
     this.name = 'ShieldValidationError'
+    this.issues = issues
     Error.captureStackTrace?.(this, ShieldValidationError)
   }
 }
 
+markErrorClass(ShieldValidationError, 'ShieldValidationError')
+
 function isShieldValidationError(thing: unknown): thing is ShieldValidationError {
-  return (
-    thing instanceof ShieldValidationError ||
-    (typeof thing === 'object' && thing !== null && shieldValidationErrorBrand in thing)
-  )
+  return thing instanceof ShieldValidationError
 }

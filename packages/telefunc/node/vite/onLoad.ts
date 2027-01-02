@@ -2,9 +2,10 @@ export { onLoad }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { version } from 'vite'
-import { assertViteVersion } from '../../utils/assertViteVersion.js'
+import { assertUsage } from '../../utils/assert.js'
+import { isVersionMatch } from '../../utils/assertVersion.js'
 
 function onLoad() {
   assertIsNotBrowser()
-  assertViteVersion(version)
+  assertUsage(isVersionMatch(version, '8.0.0'), `Telefunc needs Vite 8 or above, but you're using Vite ${version}.`)
 }

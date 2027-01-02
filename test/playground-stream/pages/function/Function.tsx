@@ -1,6 +1,7 @@
 export { FunctionDemo }
 
 import React, { useEffect, useState } from 'react'
+import { withContext } from 'telefunc/client'
 import {
   onGetGreeter,
   onGetAdder,
@@ -9,7 +10,10 @@ import {
   onReduce,
   onUpload,
   onGetTypedAdder,
+  onGetRows,
   onCallBack,
+  onSearch,
+  onCallBackUnawaited,
 } from './Function.telefunc'
 
 type FunctionState = {
@@ -22,8 +26,14 @@ type FunctionState = {
   uploadResult: { name: string; size: number } | null
   shieldReturnOk: number | null
   shieldReturnError: string | null
+  shieldRowOk: number | null
+  shieldRowError: string | null
   shieldCallbackOk: number | null
   shieldCallbackError: string | null
+  /** ms: how long the second keystroke's call took. */
+  searchResult: { result: string; ms: number } | null
+  idleTimeoutResult: number[] | null
+  unawaitedResult: string | null
 }
 
 function FunctionDemo() {
@@ -37,13 +47,29 @@ function FunctionDemo() {
     uploadResult: null,
     shieldReturnOk: null,
     shieldReturnError: null,
+    shieldRowOk: null,
+    shieldRowError: null,
     shieldCallbackOk: null,
     shieldCallbackError: null,
+    searchResult: null,
+    idleTimeoutResult: null,
+    unawaitedResult: null,
   })
   const [log, setLog] = useState<string[]>([])
 
   function addLog(msg: string) {
     setLog((prev) => [...prev, msg])
+  }
+
+  // Two keystrokes in one go: the second aborts the first's call before its request leaves.
+  async function runSearch() {
+    const highlight = async (query: string) => `<b>${query}</b>`
+    const firstKeystroke = new AbortController()
+    withContext(onSearch, { signal: firstKeystroke.signal })('a', highlight).catch(() => {})
+    firstKeystroke.abort()
+    const start = performance.now()
+    const result = await onSearch('ab', highlight)
+    setState((s) => ({ ...s, searchResult: { result, ms: performance.now() - start } }))
   }
 
   async function runGreeter() {
@@ -76,6 +102,20 @@ function FunctionDemo() {
     setState((s) => ({ ...s, echoResults: [r1, r2] }))
   }
 
+  async function runIdleTimeout() {
+    const map = withContext(onMap, { channel: { idleTimeout: 0, connectionKey: 'idle-timeout' } })
+    const idleTimeoutResult = await map([1, 2], async (n) => n * 2)
+    setState((s) => ({ ...s, idleTimeoutResult }))
+  }
+
+  async function runUnawaited() {
+    const unawaitedResult = await onCallBackUnawaited(async (fail) => {
+      if (fail) throw new Error('callback-failure')
+      return 'answered'
+    })
+    setState((s) => ({ ...s, unawaitedResult }))
+  }
+
   async function runMap() {
     addLog('calling onMap([1,2,3,4,5], n => n * n)...')
     const result = await onMap([1, 2, 3, 4, 5], async (n) => n * n)
@@ -99,25 +139,38 @@ function FunctionDemo() {
     setState((s) => ({ ...s, shieldReturnOk: ok }))
     // Invalid call — pass strings instead of numbers
     try {
-      await (add as any)('not', 'numbers')
+      // @ts-expect-error The server should refuse strings.
+      await add('not', 'numbers')
       setState((s) => ({ ...s, shieldReturnError: 'NO_ERROR' }))
     } catch (err: any) {
       addLog(`add("not", "numbers") → error: ${err.message}`)
       setState((s) => ({ ...s, shieldReturnError: err.message }))
     }
+    const [row] = await onGetRows()
+    if (!row) throw new Error('Expected a row')
+    const shieldRowOk = await row.remove(1)
+    setState((s) => ({ ...s, shieldRowOk }))
+    try {
+      // @ts-expect-error The server should refuse a string here too.
+      await row.remove('x')
+      setState((s) => ({ ...s, shieldRowError: 'NO_ERROR' }))
+    } catch (err: any) {
+      addLog(`rows[0].remove("x") → error: ${err.message}`)
+      setState((s) => ({ ...s, shieldRowError: err.message }))
+    }
   }
 
   async function runCallbackShield() {
-    addLog('shield: calling onCallBack(() => 42)...')
-    const ok = await onCallBack(async () => 42)
-    addLog(`onCallBack(() => 42) → ${ok}`)
+    addLog('shield: calling onCallBack({ cb: () => 42 })...')
+    const ok = await onCallBack({ cb: async () => 42 })
+    addLog(`onCallBack({ cb: () => 42 }) → ${ok}`)
     setState((s) => ({ ...s, shieldCallbackOk: ok }))
     try {
-      // Client returns a string; server-side shield on the callback's return type rejects it.
-      const bad = await onCallBack((async () => 'not-a-number') as any)
+      // @ts-expect-error The callback should return a number.
+      const bad = await onCallBack({ cb: async () => 'not-a-number' })
       setState((s) => ({ ...s, shieldCallbackError: `NO_ERROR:${bad}` }))
     } catch (err: any) {
-      addLog(`onCallBack(() => 'not-a-number') → error: ${err.message}`)
+      addLog(`onCallBack({ cb: () => 'not-a-number' }) → error: ${err.message}`)
       setState((s) => ({ ...s, shieldCallbackError: err.message }))
     }
   }
@@ -189,6 +242,32 @@ function FunctionDemo() {
         </pre>
       </section>
 
+      {/* Per-call idleTimeout */}
+      <section className="space-y-2">
+        <h2 className="font-medium">Per-call idleTimeout reaches a callback's channel</h2>
+        <p className="text-xs text-zinc-500">
+          <code>withContext(onMap, {'{ channel: { idleTimeout: 0 } }'})</code>: its connection closes once the
+          callback's channel does
+        </p>
+        <button id="idle-timeout-run" onClick={runIdleTimeout} className="px-3 py-1 border rounded text-sm">
+          Run
+        </button>
+        <pre id="idle-timeout-result" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.idleTimeoutResult)}
+        </pre>
+      </section>
+
+      {/* Unawaited callback */}
+      <section className="space-y-2">
+        <h2 className="font-medium">The server calls a failing callback without awaiting it</h2>
+        <button id="unawaited-run" onClick={runUnawaited} className="px-3 py-1 border rounded text-sm">
+          Run
+        </button>
+        <pre id="unawaited-result" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.unawaitedResult)}
+        </pre>
+      </section>
+
       {/* Reduce */}
       <section className="space-y-2">
         <h2 className="font-medium">Pass function as argument — reduce</h2>
@@ -218,6 +297,12 @@ function FunctionDemo() {
         <pre id="shield-return-error" className="text-sm bg-zinc-50 p-2 rounded">
           {JSON.stringify(state.shieldReturnError)}
         </pre>
+        <pre id="shield-row-ok" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.shieldRowOk)}
+        </pre>
+        <pre id="shield-row-error" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.shieldRowError)}
+        </pre>
       </section>
 
       {/* Shield: callback return value */}
@@ -234,6 +319,20 @@ function FunctionDemo() {
         </pre>
         <pre id="shield-callback-error" className="text-sm bg-zinc-50 p-2 rounded">
           {JSON.stringify(state.shieldCallbackError)}
+        </pre>
+      </section>
+
+      {/* Search box */}
+      <section className="space-y-2">
+        <h2 className="font-medium">Search box: each keystroke aborts the last one's call</h2>
+        <p className="text-xs text-zinc-500">
+          Each call passes a callback; the first call is aborted before its request leaves
+        </p>
+        <button id="search-run" onClick={runSearch} className="px-3 py-1 border rounded text-sm">
+          Run
+        </button>
+        <pre id="search-result" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.searchResult)}
         </pre>
       </section>
 

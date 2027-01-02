@@ -9,8 +9,17 @@ allowBuilds:
   '@biomejs/biome': true
   '@brillout/test-types': true
   '@swc/core': true
+  better-sqlite3: false
   esbuild: true
   playwright-chromium: true
   sharp: true
   workerd: true
 minimumReleaseAge: 0
+linkWorkspacePackages: deep
+overrides:
+  telefunc: link:./packages/telefunc/
+# We don't control the dependencies of `examples/`. We can't fix the root causes of the warnings.
+loglevel: error
+strictPeerDependencies: false
+# https://github.com/pnpm/pnpm/issues/6463
+resolutionMode: highest

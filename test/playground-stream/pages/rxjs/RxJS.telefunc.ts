@@ -13,12 +13,15 @@ export {
   onSubjectArgNoErrorHandler,
   onSharedSubjectOneErrors,
   onSubjectNoHandler,
+  onSubjectPageLeaves,
+  onSubjectObserved,
+  onEditHistory,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
 }
 
-import { Observable, Subject, interval } from 'rxjs'
+import { Observable, ReplaySubject, Subject, interval } from 'rxjs'
 import { map, take } from 'rxjs/operators'
 import { getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -68,12 +71,24 @@ async function onSharedSubject() {
   return sharedSubject
 }
 
+// Runs `emit` once the client's subscription reached the server: a Subject drops what it emits with no subscriber.
+function onceSubscribed<T>(subject: Subject<T>, emit: () => void) {
+  const waiting = setInterval(() => {
+    if (!subject.observed) return
+    clearInterval(waiting)
+    emit()
+  }, 10)
+  const { onClose } = getContext()
+  onClose(() => clearInterval(waiting))
+}
+
 // Server-initiated complete
 async function onSubjectServerComplete() {
   const subject = new Subject<string>()
-  // Emit after the wire is established (client needs time to subscribe)
-  setTimeout(() => subject.next('before-complete'), 200)
-  setTimeout(() => subject.complete(), 700)
+  onceSubscribed(subject, () => {
+    subject.next('before-complete')
+    setTimeout(() => subject.complete(), 500)
+  })
   return subject
 }
 
@@ -95,18 +110,11 @@ async function onObservableFromClient(input$: Observable<string>) {
 }
 
 // === Subject: echo (server subscribes + sends back) ===
-//
-// Uses setTimeout to defer the echo call. The wire's re-entrancy guard blocks
-// sends on the SAME channel while processing an incoming MSG.NEXT — so a
-// synchronous `subject.next('echo:' + v)` inside the subscribe callback would
-// be silently dropped (still in the outer handler's sync stack). Deferring to
-// a fresh task breaks out of the re-entrant window and the send goes through.
+
 async function onSubjectEcho() {
   const subject = new Subject<string>()
   subject.subscribe((v) => {
-    if (!v.startsWith('echo:')) {
-      setTimeout(() => subject.next(`echo:${v}`), 0)
-    }
+    if (!v.startsWith('echo:')) subject.next(`echo:${v}`)
   })
   return subject
 }
@@ -115,15 +123,14 @@ async function onSubjectEcho() {
 
 async function onSubjectMultiSubscribe() {
   const subject = new Subject<number>()
-  // Delay start so the wire's MSG.SUBSCRIBE roundtrip completes first
-  setTimeout(() => {
+  onceSubscribed(subject, () => {
     interval(300)
       .pipe(take(3))
       .subscribe({
         next: (i) => subject.next(i + 1),
         complete: () => subject.complete(),
       })
-  }, 200)
+  })
   return subject
 }
 
@@ -142,11 +149,13 @@ async function onObservableServerError() {
   })
 }
 
-// Server returns a Subject, emits one value, then errors it.
+// Server returns a Subject, emits one value and errors it at once.
 async function onSubjectServerError() {
   const subject = new Subject<string>()
-  setTimeout(() => subject.next('before-error'), 200)
-  setTimeout(() => subject.error(new Error('server-side-error')), 500)
+  onceSubscribed(subject, () => {
+    subject.next('before-error')
+    subject.error(new Error('server-side-error'))
+  })
   return subject
 }
 
@@ -218,17 +227,38 @@ async function onShieldObservableArg(input$: Observable<number>) {
   })
 }
 
-// Server returns a Subject, subscribes to it with NO error handler, then
-// errors it shortly after. Server must not crash (onUnhandledError swallows).
+// Server returns a Subject, subscribes to it with NO error handler, and errors it when the page's message comes.
+// Server must not crash (onUnhandledError swallows).
 async function onSubjectNoHandler() {
   const subject = new Subject<string>()
   subject.subscribe((v) => {
     cleanupState.noHandlerReceived = v
+    subject.error(new Error('no-handler-error'))
   })
   const { onClose } = getContext()
   onClose(() => {
     cleanupState.noHandlerClosed = 'true'
   })
-  setTimeout(() => subject.error(new Error('no-handler-error')), 600)
   return subject
+}
+
+// Accepts a Subject argument and subscribes to it with NO error handler: once its page leaves, the channel errors the
+// subject, which rxjs reports as unhandled. A page leaving is no bug, so nothing reaches the server's log.
+async function onSubjectPageLeaves(input$: Subject<string>) {
+  input$.subscribe((v) => {
+    cleanupState.pageLeavesReceived = v
+  })
+  input$.subscribe({ error: (err: Error) => (cleanupState.pageLeavesErrored = err.name) })
+}
+
+async function onSubjectObserved() {
+  const subject = await onSubject()
+  return { subject, isObserved: async () => subject.observed, complete: async () => subject.complete() }
+}
+
+async function onEditHistory(): Promise<Subject<number>> {
+  const history = new ReplaySubject<number>(3)
+  history.next(1)
+  history.next(2)
+  return history
 }

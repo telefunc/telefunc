@@ -1,0 +1,14 @@
+services:
+  redis:
+    image: redis:7.4.12
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_PASSWORD: test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      start_period: 30s

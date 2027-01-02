@@ -1,25 +1,32 @@
 export { Close }
 
 import React, { useEffect, useRef, useState } from 'react'
-import { close } from 'telefunc/client'
+import { Abort, close } from 'telefunc/client'
 import type { ClientChannel } from 'telefunc'
 import {
+  onServerClose,
   onMixedForClose,
   onCloseGen,
   onIdleGen,
   onCloseStream,
   onCloseChannel,
+  onKeptChannel,
+  onChannelTheServerCloses,
+  onAbortedChannel,
+  onCloseUnreturned,
   onCloseFn,
   onCloseChannelOnClose,
   onCloseStreamAndChannelOnClose,
   onClosePassedFnOnClose,
   onGcPassedFnOnClose,
+  onEditDocument,
 } from './Close.telefunc'
 
 function Close() {
   const [hydrated, setHydrated] = useState(false)
   const [result, setResult] = useState<string>('')
   const pendingChannelRef = useRef<ClientChannel | null>(null)
+  const keptChannelRef = useRef<ClientChannel | null>(null)
   const pendingPassedFnRef = useRef<object | null>(null)
   useEffect(() => setHydrated(true), [])
 
@@ -27,6 +34,17 @@ function Close() {
     <div>
       {hydrated && <span id="hydrated" />}
       <pre id="close-result">{result}</pre>
+
+      <button
+        id="test-server-close"
+        onClick={async () => {
+          const values = []
+          for await (const value of onServerClose()) values.push(value)
+          setResult(JSON.stringify({ values }))
+        }}
+      >
+        Server: getContext().close()
+      </button>
 
       <IdleGenerator />
 
@@ -92,7 +110,7 @@ function Close() {
           let channelCloseClean: boolean | null = null
           const channelClosed = new Promise<void>((resolve) => {
             channel.onClose((err) => {
-              channelCloseClean = err === undefined
+              channelCloseClean = err === null
               resolve()
             })
           })
@@ -102,6 +120,58 @@ function Close() {
         }}
       >
         Channel: close(channel)
+      </button>
+
+      <button
+        id="test-keep-channel"
+        onClick={async () => {
+          setResult('')
+          keptChannelRef.current = await onKeptChannel()
+          setResult(JSON.stringify({ method: 'keep(channel)' }))
+        }}
+      >
+        Channel: keep it open
+      </button>
+
+      <button
+        id="test-channel-the-server-closes"
+        onClick={async () => {
+          setResult('')
+          const channel = await onChannelTheServerCloses()
+          // A cleanup that is still running when the user closes the tab.
+          channel.onClose(() => new Promise(() => {}))
+          setResult(JSON.stringify({ method: 'the server closes the channel' }))
+        }}
+      >
+        Channel: the server closes it
+      </button>
+
+      <button
+        id="test-aborted-channel"
+        onClick={async () => {
+          setResult('')
+          const channel = await onAbortedChannel()
+          channel.onClose((err) => {
+            setResult(
+              JSON.stringify({
+                method: 'aborted channel',
+                abortValue: err instanceof Abort ? err.abortValue : (err?.name ?? 'none'),
+              }),
+            )
+          })
+        }}
+      >
+        Channel: aborted before it was returned
+      </button>
+
+      <button
+        id="test-close-unreturned"
+        onClick={async () => {
+          setResult('')
+          setResult(JSON.stringify({ method: 'close() unreturned', ...(await onCloseUnreturned()) }))
+        }}
+      >
+        Channel: close() of one never returned
       </button>
 
       <h2>Function</h2>
@@ -125,6 +195,18 @@ function Close() {
         }}
       >
         Fn: close(fn)
+      </button>
+
+      <h2>Edit a document</h2>
+
+      <button
+        id="test-edit-document"
+        onClick={async () => {
+          setResult('')
+          setResult(JSON.stringify(await onEditDocument()))
+        }}
+      >
+        Edit the document
       </button>
 
       <h2>Channel onClose ordering</h2>
@@ -191,9 +273,10 @@ function Close() {
         id="test-close-passed-fn-onclose"
         onClick={async () => {
           setResult('')
-          const res = await onClosePassedFnOnClose(() => {})
+          const call = onClosePassedFnOnClose(() => {})
+          await call
           // Telefunc returned — the request-side channel backing the callback is still open
-          pendingPassedFnRef.current = res
+          pendingPassedFnRef.current = call
           setResult(JSON.stringify({ method: 'close(passed-fn-onclose)', phase: 'returned' }))
         }}
       >
@@ -202,14 +285,14 @@ function Close() {
       <button
         id="test-close-passed-fn-close-now"
         onClick={async () => {
-          const res = pendingPassedFnRef.current
-          if (!res) return
+          const call = pendingPassedFnRef.current
+          if (!call) return
           pendingPassedFnRef.current = null
-          await close(res)
+          await close(call)
           setResult(JSON.stringify({ method: 'close(passed-fn-onclose)', phase: 'closed' }))
         }}
       >
-        Close passed fn result
+        Close the call with the passed fn
       </button>
 
       <h2>Passed function GC cleanup</h2>
@@ -247,7 +330,7 @@ function Close() {
           let channelCloseClean: boolean | null = null
           const channelClosed = new Promise<void>((resolve) => {
             channel.onClose((err) => {
-              channelCloseClean = err === undefined
+              channelCloseClean = err === null
               resolve()
             })
           })
@@ -264,10 +347,14 @@ function Close() {
           const firstChunk = await reader.read()
           if (!firstChunk.done) chunks.push(decoder.decode(firstChunk.value, { stream: true }))
 
+          // close(channel) — closes it alone, though the call returned it within an object
+          await close(channel)
+          const channelClosedAlone = channel.isClosed
+
           // Call the returned fn once (and await the ack) — proves it's callable before close
           await retFn()
 
-          // close(result) — closes generator, stream, channel, AND fn's backing channel
+          // close(result) — closes generator, stream AND fn's backing channel
           close(result)
 
           let genNextDone: boolean | null = null
@@ -308,6 +395,7 @@ function Close() {
               chunks,
               streamReadDone,
               streamReadError,
+              channelClosedAlone,
               channelCloseClean,
               retFnAfterCloseError,
             }),

@@ -1,2 +1,0 @@
-TO-DO/soon:
-- Use `createDebug()` instead of `TELEFUNC_SHIELD_DEBUG` (let's do it after no potential conflicts with pending PRs)

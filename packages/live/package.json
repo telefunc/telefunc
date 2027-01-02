@@ -1,0 +1,170 @@
+{
+  "name": "@telefunc/live",
+  "version": "0.4.2",
+  "description": "Live database queries for Telefunc: end a Prisma 8, Drizzle or Kysely read with `.live()`, and the client fetches it again when a write changes what it read.",
+  "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/live#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/telefunc/telefunc.git",
+    "directory": "packages/live"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "telefunc": {
+    "server": "@telefunc/live",
+    "client": "@telefunc/live/wire"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./dist/index.js",
+    "./dist/engine/liveQuery.js",
+    "./dist/wire/server.js",
+    "./dist/wire/client.js"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "workerd": "./dist/index.js",
+      "worker": "./dist/index.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/index.js"
+    },
+    "./drizzle/postgres": {
+      "types": "./dist/orm/drizzle/postgres.d.ts",
+      "workerd": "./dist/orm/drizzle/postgres.js",
+      "worker": "./dist/orm/drizzle/postgres.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/drizzle/postgres.js"
+    },
+    "./drizzle/sqlite": {
+      "types": "./dist/orm/drizzle/sqlite.d.ts",
+      "workerd": "./dist/orm/drizzle/sqlite.js",
+      "worker": "./dist/orm/drizzle/sqlite.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/drizzle/sqlite.js"
+    },
+    "./kysely/postgres": {
+      "types": "./dist/orm/kysely/postgres.d.ts",
+      "workerd": "./dist/orm/kysely/postgres.js",
+      "worker": "./dist/orm/kysely/postgres.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/kysely/postgres.js"
+    },
+    "./kysely/sqlite": {
+      "types": "./dist/orm/kysely/sqlite.d.ts",
+      "workerd": "./dist/orm/kysely/sqlite.js",
+      "worker": "./dist/orm/kysely/sqlite.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/kysely/sqlite.js"
+    },
+    "./prisma/postgres": {
+      "types": "./dist/orm/prisma/postgres.d.ts",
+      "workerd": "./dist/orm/prisma/postgres.js",
+      "worker": "./dist/orm/prisma/postgres.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/prisma/postgres.js"
+    },
+    "./prisma/sqlite": {
+      "types": "./dist/orm/prisma/sqlite.d.ts",
+      "workerd": "./dist/orm/prisma/sqlite.js",
+      "worker": "./dist/orm/prisma/sqlite.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/orm/prisma/sqlite.js"
+    },
+    "./tanstack-query": {
+      "types": "./dist/integrations/tanstack-query/watch.d.ts",
+      "default": "./dist/integrations/tanstack-query/watch.js"
+    },
+    "./wire": {
+      "default": "./dist/wire/client.js"
+    }
+  },
+  "imports": {
+    "#sqlparser": {
+      "types": "./src/dialects/sqlite/sqlparser.d.ts",
+      "default": "./dist/dialects/sqlite/sqlparser_rs_wasm.js"
+    },
+    "#sqlparser-wasm": {
+      "types": "./src/dialects/wasm.d.ts",
+      "workerd": "./dist/dialects/sqlite/wasm.workerd.js",
+      "module": "./dist/dialects/sqlite/wasm.bundled.js",
+      "default": "./dist/dialects/sqlite/wasm.js"
+    },
+    "#libpg-query": {
+      "types": "libpg-query",
+      "default": "./dist/dialects/postgres/parser.js"
+    },
+    "#libpg-query-wasm": {
+      "types": "./src/dialects/wasm.d.ts",
+      "workerd": "./dist/dialects/postgres/wasm.workerd.js",
+      "module": "./dist/dialects/postgres/wasm.bundled.js",
+      "default": "./dist/dialects/postgres/wasm.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist/ && tsc && node copyParsers.js",
+    "dev": "tsc --watch"
+  },
+  "peerDependencies": {
+    "@prisma/orm-postgres": "^8.0.1",
+    "@prisma/orm-sqlite": "~8.0.1-ea.0",
+    "@tanstack/query-core": ">=5.101.0",
+    "drizzle-orm": ">=0.45.4",
+    "kysely": ">=0.29.8",
+    "postgres": "^4.3.0",
+    "telefunc": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-socket": "0.3.5",
+    "@guanmingchiu/sqlparser-ts": "0.64.0",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-sqlite": "8.0.1-ea.0",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-target-sqlite": "8.0.1-ea.0",
+    "@prisma/orm-toolchain": "8.0.1",
+    "@tanstack/query-core": "^5.109.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "8.23.1",
+    "@types/pg-cursor": "2.7.2",
+    "better-sqlite3": "13.2.0",
+    "drizzle-orm": "0.45.4",
+    "kysely": "0.29.10",
+    "libpg-query": "18.3.0",
+    "pg": "^8.23.1",
+    "pg-cursor": "2.22.1",
+    "postgres": "4.4.0",
+    "telefunc": "workspace:*",
+    "typescript": "^7.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/orm-postgres": {
+      "optional": true
+    },
+    "@prisma/orm-sqlite": {
+      "optional": true
+    },
+    "@tanstack/query-core": {
+      "optional": true
+    },
+    "drizzle-orm": {
+      "optional": true
+    },
+    "kysely": {
+      "optional": true
+    },
+    "postgres": {
+      "optional": true
+    }
+  }
+}

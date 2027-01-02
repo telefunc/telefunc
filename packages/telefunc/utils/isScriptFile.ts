@@ -1,4 +1,4 @@
-export { scriptFileExtensionList }
+export { javaScriptFileExtensionList }
 export { javaScriptFileExtensionPattern }
 
 // We can't use a RegExp:
@@ -45,18 +45,6 @@ const extTsx = [
   'mtsx'
 ] as const
 const extJsxOrTsx = [...extJsx, ...extTsx] as const
-
-// prettier-ignore
-// biome-ignore format:
-const extTemplates = [
-  'vue',
-  'svelte',
-  'marko',
-  'md',
-  'mdx'
-] as const
-
-const scriptFileExtensionList = [...extJsOrTs, ...extJsxOrTsx, ...extTemplates] as const
 
 const javaScriptFileExtensionList = [...extJsOrTs, ...extJsxOrTsx] as const
 const javaScriptFileExtensionPattern = '{' + javaScriptFileExtensionList.join(',') + '}'

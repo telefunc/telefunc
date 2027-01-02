@@ -1,0 +1,586 @@
+export { RedisRoomDriver }
+
+import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
+import type {
+  CellCounter,
+  CellsExchange,
+  CellsExchangeResult,
+  CommitAccepted,
+  CommitResult,
+  HeadExchangeResult,
+  HeadExpectation,
+  HeadNext,
+  LaneId,
+  JoinOperationOptions,
+  OperationArgs,
+  OperationName,
+  OperationOf,
+  OperationOptions,
+  OperationResult,
+  OperationValue,
+  OperationWrites,
+  RoomDriver,
+  RoomHead,
+  ServerSigns,
+  CellSelector,
+  CellScan,
+  CellsRead,
+  StoreStep,
+  CheckIn,
+  CheckedIn,
+  CommitOptions,
+  ExpiringCellsRead,
+  CommitTarget,
+  RetainedFrame,
+  RetainedOf,
+  DirectoryEntry,
+  DirectoryPage,
+  RoomPlaneKit,
+  RoomSubscriptionSource,
+  StaleIncarnation,
+} from '@telefunc/room/backend'
+import { decodeRetainedFrame } from './ordering/orderingFrame.js'
+import { addressOf, isCluster, type RedisClient } from './connection/ioredis.js'
+import { staleStart } from './connection/redisFailure.js'
+import type { Keep } from './sending/KeepBudget.js'
+import {
+  channelKey,
+  directoryIndexKey,
+  directoryTagsKey,
+  incarnationInvalidationChannel,
+  incarnationKeysKey,
+  keptKeys,
+  laneOrder,
+  memberOrderKey,
+  retainedKey,
+  retainedLanesKey,
+  retainedOfKey,
+  retainedOfTrackKey,
+  commitRoute,
+  type CommitChannels,
+  type CommitRoute,
+} from './commands/keys.js'
+import {
+  LANE_PAGE_SIZE,
+  PUBLISH_MAX_BYTES,
+  REDIS_COMMANDS,
+  assertCommittable,
+  type CommitInput,
+} from './commands/commands.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './ordering/orderRecord.js'
+import { assert } from './assert.js'
+import { OutgoingMessage } from './ordering/messageId.js'
+import type { RedisConnection } from './connection/RedisConnection.js'
+import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './subscriptions/RedisSubscriptions.js'
+import { RAW_COMMANDS } from './commands/rawCommands.js'
+import type { KeptMessage, SendPlace } from './sending/WaitingSends.js'
+
+/** A member an operation drops, with the lanes its order hash had and the
+ *  binary lanes it retained when read. */
+type DroppedMember = { member: string; lanes: string[]; retained: string[] }
+
+type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
+
+/** Room's driver on a Redis backend: its store and lanes on `connection`,
+ *  keyed and paged by Room's `kit`. */
+class RedisRoomDriver implements RoomDriver {
+  readonly signs: ServerSigns
+  readonly maxMessageBytes = PUBLISH_MAX_BYTES
+  private readonly connection: RedisConnection
+  private readonly kit: RoomPlaneKit
+  readonly waitingBytes
+  private readonly operations
+
+  constructor({ connection, kit }: RedisRoomDriverOptions) {
+    this.waitingBytes = connection.sends.waitingBytes
+    this.connection = connection
+    this.signs = new kit.SignRounds((round) => connection.run(REDIS_COMMANDS.serverSigns, round))
+    this.operations = new kit.PlannedOperations(this, this.applyOperation.bind(this))
+    this.kit = kit
+  }
+
+  readHead(roomId: string): Promise<RoomHead | null> {
+    return this.connection.run(REDIS_COMMANDS.readHead, roomId)
+  }
+
+  compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
+    return this.connection.run(REDIS_COMMANDS.headExchange, { roomId, expected, next })
+  }
+
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    const laneKey = this.kit.encodeLaneKey(this.kit.OPERATION_COMMIT_LANE)
+    return this.connection.run(REDIS_COMMANDS.checkIn, { roomId, inc, laneKey, request })
+  }
+
+  readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
+    return this.connection.run(REDIS_COMMANDS.readCells, {
+      roomId,
+      inc,
+      sel: this.kit.cellSelection(sel),
+    })
+  }
+
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
+    const scan = { roomId, inc, cellPrefix: prefix, beside, pageSize: this.kit.CELL_PAGE_SIZE }
+    let after: string | undefined
+    do {
+      const page = await read(() => this.connection.run(REDIS_COMMANDS.readCellPage, { ...scan, after }))
+      yield page
+      if (page.kind === 'stale-incarnation') return
+      after = page.after
+    } while (after !== undefined)
+  }
+
+  readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
+    return this.connection.run(REDIS_COMMANDS.readExpiringCells, { roomId, inc, keys })
+  }
+
+  compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
+    return this.connection.run(REDIS_COMMANDS.cellsExchange, { roomId, inc, exchange })
+  }
+
+  /** This process plans the operation over the cells it reads, and one script applies the
+   *  plan while those cells are as read. A leave, for example:
+   *  1. The plan runs with no cell read yet. It asks for the member's record, which reads
+   *     as absent, so this run returns early, and its result is dropped.
+   *  2. One round trip reads the record, its version and the authority's time.
+   *  3. The plan runs again over them. It asks for no cell it hadn't read, so
+   *     planning ends, with the record's deletes, the hold counts, the departing
+   *     record and the leave event recorded.
+   *  4. The plan drops the member's lanes, so one round trip reads its
+   *     lane orders and retained frames.
+   *  5. One script checks that the record is still at the version read and the lanes as
+   *     counted, then applies every write and the commit (`OPERATION_LUA`). If one
+   *     changed meanwhile, the operation starts again at 1.
+   *  So a leave takes three round trips. A plan whose reads depend on what
+   *  it read takes one more per step. */
+  async runOperation<N extends OperationName>(
+    roomId: string,
+    inc: string,
+    operation: OperationOf<N>,
+    args: OperationArgs[N],
+    options?: OperationOptions,
+  ): Promise<OperationResult<OperationValue[N]>> {
+    return this.operations.run(roomId, inc, operation, args, options)
+  }
+
+  async runJoin(
+    roomId: string,
+    inc: string,
+    join: OperationOf<'join'>,
+    args: OperationArgs['join'],
+    options: JoinOperationOptions,
+  ): Promise<OperationResult<OperationValue['join']>> {
+    return this.operations.run(roomId, inc, join, args, options)
+  }
+
+  /** The lanes in `member`'s order hash and its retained binary lanes, which its drop removes. */
+  private async memberLanes(roomId: string, inc: string, member: string): Promise<DroppedMember> {
+    const { prefix } = this.connection
+    const [lanes, retained] = await Promise.all([
+      this.connection.send(RAW_COMMANDS.hkeys, memberOrderKey(prefix, roomId, inc, member)),
+      this.connection.send(RAW_COMMANDS.smembers, retainedOfKey(prefix, roomId, inc, member)),
+    ])
+    return { member, lanes, retained }
+  }
+
+  private async applyOperation(
+    roomId: string,
+    inc: string,
+    writes: OperationWrites,
+    reads: ReadonlyMap<string, string>,
+  ): Promise<
+    | { kind: 'conflict' }
+    | StaleIncarnation
+    | { kind: 'done'; counters: Map<string, CellCounter>; commit?: CommitAccepted }
+  > {
+    const members = await Promise.all(writes.members.map((member) => this.memberLanes(roomId, inc, member)))
+    const input = { roomId, inc, writes, reads, members, kit: this.kit }
+    if (writes.commit === null) {
+      const outcome = await this.connection.run(REDIS_COMMANDS.operation, { ...input, commit: null })
+      if (outcome.kind !== 'done') return outcome
+      return { kind: 'done', counters: outcome.counters }
+    }
+    const lane = this.kit.OPERATION_COMMIT_LANE
+    const { laneKey, channels } = commitRoute(this.connection.prefix, { roomId, inc, lane }, this.kit)
+    const payload = Buffer.from(writes.commit)
+    const message = new OutgoingMessage(false)
+    const operate = async () => {
+      const fence = this.connection.subscriptions.prepareFence(channels.lane)
+      const commit = { laneKey, channels, payload, message, fenceToken: fence.token }
+      try {
+        return { fence, outcome: await this.connection.run(REDIS_COMMANDS.operation, { ...input, commit }) }
+      } catch (error) {
+        fence.cancel()
+        throw error
+      }
+    }
+    const { fence, outcome } = await this.connection.sends.send({
+      place: () => commitSendPlace(channels),
+      bytes: () => payload.byteLength,
+      turn: 'alone',
+      run: operate,
+      message: null,
+      kept: null,
+    })
+    if (outcome.kind !== 'done') {
+      fence.cancel()
+      return outcome
+    }
+    assert(outcome.commit !== null)
+    return { kind: 'done', counters: outcome.counters, commit: fencedCommit(outcome.commit, fence) }
+  }
+
+  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number): Promise<CommitResult> {
+    const { connection } = this
+    const route = commitRoute(connection.prefix, target, this.kit)
+    const { laneKey, channels } = route
+    const owned = Buffer.from(payload)
+    const lossy = opts?.lossy === true
+    const message = new OutgoingMessage(lossy)
+    let keep: Keep | null = null
+    let retry: OutgoingMessage | null = null
+    if (this.kit.isMessageLane(target.lane) && !lossy) {
+      keep = connection.kept.keep(owned.byteLength)
+      retry = message
+    }
+    const run = (redis: Pick<RedisConnection, 'run'>) =>
+      this.sendCommit(redis, target, route, { payload: owned, message, keep }, opts)
+    // A close commits under its lease, which would lapse before the wait ends.
+    if (opts?.closingLease !== undefined) return run(connection)
+    let kept: KeptMessage<CommitResult> | null = null
+    if (keep !== null && keep.listBytes > 0) {
+      kept = {
+        lane: () => ({
+          kind: 'room',
+          order: laneOrder(connection.prefix, target, laneKey).key,
+          kept: keptKeys(connection.prefix, target.roomId, target.inc, laneKey),
+        }),
+        answer: ({ seq, timestamp }) => ({ kind: 'accepted', seq, timestamp }),
+      }
+    }
+    let turn: 'package' | 'free' = 'package'
+    if (lossy) turn = 'free'
+    return connection.sends.send({
+      place: () => commitSendPlace(channels),
+      bytes: () => owned.byteLength,
+      turn,
+      run,
+      message: retry,
+      until,
+      kept,
+    })
+  }
+
+  /** A delivered payload is published, and a stored one is also committed,
+   *  so both meet the commit's rule: a stored one is kept in a value of its
+   *  own, which Redis takes far larger. */
+  assertCommittable(lane: LaneId, payload: Uint8Array): void {
+    assertCommittable({ lane, payload, kit: this.kit })
+  }
+
+  /** A plain PUBLISH on the presence lane's channel: no script, no key. */
+  async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
+    const laneKey = this.kit.encodeLaneKey({ kind: 'presence' })
+    const channel = channelKey(this.connection.prefix, roomId, inc, laneKey)
+    await this.connection.send(RAW_COMMANDS.publish, channel, Buffer.from(payload))
+  }
+
+  subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
+    const { prefix } = this.connection
+    const { kind } = source.lane
+    const fanIn = kind === 'binary-all' || kind === 'binary-track'
+    const { roomId, inc } = source
+    let laneChannel: ((laneKey: string) => string) | null = null
+    if (fanIn) laneChannel = (laneKey) => channelKey(prefix, roomId, inc, laneKey)
+    let ordering: Ordering = (on) => this.readStarts(source, on)
+    if (kind === 'presence') ordering = 'relay'
+    let readKept: ReadKept | null = null
+    if (this.kit.isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
+    return this.connection.subscriptions.subscribe({
+      channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
+      invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
+      frames: {
+        fanIn,
+        placed: false,
+        text: false,
+        lanesEndWithMembers: fanIn || kind === 'inbox' || kind === 'binary',
+      },
+      laneChannel,
+      ordering,
+      readKept,
+      receiver,
+      reportGap: () => this.kit.reportLaneLost(source.roomId, source.lane, NO_LONGER_KEPT),
+      holder,
+    })
+  }
+
+  /** Each of the source's lanes' last commit, read once its SUBSCRIBE is
+   *  acknowledged, by the lane key its frames carry on a fan-in channel and `''`
+   *  on another; null once no stored head names the source's incarnation.
+   *  `on`: a former master to read them from. */
+  private readStarts(source: RoomSubscriptionSource, on?: RedisClient): Promise<Starts | null> {
+    const { roomId, inc, lane } = source
+    if (lane.kind === 'binary-all') return this.memberLaneStarts(roomId, inc, lane.member, on)
+    if (lane.kind === 'binary-track') return this.trackLaneStarts(roomId, inc, lane.track, on)
+    const laneKey = this.kit.encodeLaneKey(lane)
+    return this.connection.run(REDIS_COMMANDS.laneStart, { ...source, laneKey }, on)
+  }
+
+  /** On a fan-in channel, of the lane `fanInKey` names; on another, of the source's own. */
+  private readKept({ roomId, inc, lane }: RoomSubscriptionSource, fanInKey: string, after: number) {
+    let laneKey = fanInKey
+    if (laneKey === '') laneKey = this.kit.encodeLaneKey(lane)
+    const keys = keptKeys(this.connection.prefix, roomId, inc, laneKey)
+    return this.connection.run(REDIS_COMMANDS.keptAfter, { keys, after })
+  }
+
+  /** A fan-in start reads page by page: every page from the history of the
+   *  first, or it is read again. */
+  private sameAuthority(first: string | null, read: StartRead<unknown>): string {
+    if (first !== null && read.authority !== first) {
+      throw staleStart(addressOf(this.connection.client))
+    }
+    return read.authority
+  }
+
+  private async sendCommit(
+    redis: Pick<RedisConnection, 'run'>,
+    target: CommitTarget,
+    route: CommitRoute,
+    message: Pick<CommitInput, 'payload' | 'message' | 'keep'>,
+    opts: CommitOptions | undefined,
+  ): Promise<CommitResult> {
+    const { roomId, inc, lane } = target
+    const { laneKey, channels } = route
+    let fence: DeliveryFence | null = null
+    if (lane.kind === 'inbox' || lane.kind === 'control') {
+      fence = this.connection.subscriptions.prepareFence(channels.lane)
+    }
+    let reply
+    try {
+      reply = await redis.run(REDIS_COMMANDS.commit, {
+        roomId,
+        inc,
+        lane,
+        laneKey,
+        channels,
+        ...message,
+        retain: opts?.retain === true,
+        owner: opts?.owner,
+        closingLease: opts?.closingLease,
+        required: opts?.required,
+        fenceToken: fence?.token ?? '',
+        kit: this.kit,
+      })
+    } catch (error) {
+      fence?.cancel()
+      throw error
+    }
+    // A Cluster's nodes each count only their own subscribers.
+    if (reply.kind === 'accepted' && isCluster(this.connection.client)) delete reply.unheard
+    if (reply.kind === 'accepted') return fencedCommit(reply, fence)
+    fence?.cancel()
+    return reply
+  }
+
+  async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null> {
+    const laneKey = this.kit.encodeLaneKey(lane)
+    const { prefix } = this.connection
+    const { key, field } = laneOrder(prefix, { roomId, inc, lane }, laneKey)
+    let record: Buffer | null
+    if (field === null) record = await this.connection.send(RAW_COMMANDS.getBytes, key)
+    else record = await this.connection.send(RAW_COMMANDS.hgetBytes, key, field)
+    if (record === null) return null
+    return { seq: decodeLaneOrder(record, laneWhere(roomId, laneKey)).place }
+  }
+
+  async readRetained(roomId: string, inc: string, lane: LaneId): Promise<RetainedFrame | null> {
+    const frame = await this.connection.send(
+      RAW_COMMANDS.getBytes,
+      retainedKey(this.connection.prefix, roomId, inc, this.kit.encodeLaneKey(lane)),
+    )
+    if (frame === null) return null
+    const decoded = decodeRetainedFrame(frame)
+    assert(decoded !== null, 'A retained frame is not an ordering frame')
+    return {
+      payload: Uint8Array.from(decoded.payload),
+      seq: decoded.info.seq,
+      timestamp: decoded.info.timestamp,
+    }
+  }
+
+  async listRetained(roomId: string, inc: string, of?: RetainedOf): Promise<LaneId[]> {
+    const { prefix } = this.connection
+    let index = retainedLanesKey(prefix, roomId, inc)
+    if (of !== undefined) {
+      const selection = this.kit.retainedSelection(of)
+      if (selection.kind === 'binary-all') index = retainedOfKey(prefix, roomId, inc, selection.member)
+      else index = retainedOfTrackKey(prefix, roomId, inc, selection.track)
+    }
+    const laneKeys = await this.connection.send(RAW_COMMANDS.smembers, index)
+    return laneKeys.map((laneKey) => this.kit.decodeLaneKey(laneKey))
+  }
+
+  /** Each page, and the manifest last, goes only while no live head names the
+   *  incarnation: where one does, the drop stops there. An incarnation no head names gets
+   *  no commit, so nothing adds to its manifest while it is paged. */
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
+    const manifest = incarnationKeysKey(this.connection.prefix, roomId, inc)
+    let cursor = '0'
+    let dropping: Promise<boolean> | undefined
+    do {
+      // The next scan can overlap the drop, but a failed scan must wait for it too.
+      const [scan, drop] = await Promise.allSettled([
+        step(() => this.connection.send(RAW_COMMANDS.sscan, manifest, cursor, 'COUNT', String(LANE_PAGE_SIZE))),
+        dropping,
+      ])
+      if (scan.status === 'rejected') throw scan.reason
+      if (drop.status === 'rejected') throw drop.reason
+      if (drop.value === false) return
+      const [next, keys] = scan.value
+      cursor = next
+      dropping = undefined
+      if (keys.length > 0) {
+        const page = { roomId, inc, keys, kit: this.kit }
+        dropping = step(() => this.connection.run(REDIS_COMMANDS.dropPage, page))
+      }
+    } while (cursor !== '0')
+    if ((await dropping) === false) return
+    await step(() => this.connection.run(REDIS_COMMANDS.dropIncarnation, { roomId, inc }))
+  }
+
+  directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
+    // As the directory's tags hash holds it: its tag, then the version this put mints, which
+    // no put of any room minted before, so the listing itself is what a delete compares.
+    const listing = `${incTag} ${crypto.randomUUID()}`
+    return this.connection.run(REDIS_COMMANDS.directoryPut, {
+      roomId,
+      listing,
+      checkAt,
+      minDelayMs,
+    })
+  }
+
+  directoryDelete(roomId: string, version: string): Promise<void> {
+    return this.connection.run(REDIS_COMMANDS.directoryDelete, { roomId, listing: version })
+  }
+
+  async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
+    const tagsKey = directoryTagsKey(this.connection.prefix)
+    const listing = await this.connection.send(RAW_COMMANDS.hget, tagsKey, roomId)
+    if (listing === null) return undefined
+    return directoryEntry(roomId, listing)
+  }
+
+  async directoryList(prefix: string, cursor?: string): Promise<DirectoryPage> {
+    const index = directoryIndexKey(this.connection.prefix)
+    let min: string
+    if (cursor === undefined) min = `[${prefix}`
+    else min = `(${cursor}`
+    const page = await this.connection.send(
+      RAW_COMMANDS.zrangebylex,
+      index,
+      min,
+      '+',
+      'LIMIT',
+      '0',
+      String(this.kit.DIRECTORY_PAGE_SIZE + 1),
+    )
+    const matching: string[] = []
+    for (const member of page) {
+      if (member.startsWith(prefix)) matching.push(member)
+      else break
+    }
+    const roomIds = matching.slice(0, this.kit.DIRECTORY_PAGE_SIZE)
+    const last = roomIds.at(-1)
+    if (last === undefined) return { entries: [] }
+    const tagsKey = directoryTagsKey(this.connection.prefix)
+    const tags = await this.connection.send(RAW_COMMANDS.hmget, tagsKey, ...roomIds)
+    const entries = roomIds.flatMap((roomId, i) => {
+      const listing = tags[i]
+      if (listing === null || listing === undefined) return []
+      return [directoryEntry(roomId, listing)]
+    })
+    if (matching.length > this.kit.DIRECTORY_PAGE_SIZE) return { entries, cursor: last }
+    return { entries }
+  }
+
+  async directoryDue(): Promise<DirectoryEntry[]> {
+    const due = await this.connection.run(REDIS_COMMANDS.directoryDue, { limit: this.kit.DIRECTORY_PAGE_SIZE })
+    return due.map(({ roomId, listing }) => directoryEntry(roomId, listing))
+  }
+
+  private async memberLaneStarts(
+    roomId: string,
+    inc: string,
+    member: string,
+    on?: RedisClient,
+  ): Promise<Starts | null> {
+    const starts = new Map<string, LaneRecord>()
+    let authority: string | null = null
+    let ended = false
+    let cursor = '0'
+    do {
+      const page = await this.connection.run(REDIS_COMMANDS.memberLaneStarts, { roomId, inc, member, cursor }, on)
+      if (page === null) return null
+      authority = this.sameAuthority(authority, page)
+      ended = page.ended
+      cursor = page.read.cursor
+      // Its member's order hash also holds its inbox lane, which an
+      // every-track channel doesn't carry.
+      for (const [laneKey, start] of page.read.starts) {
+        if (this.kit.decodeLaneKey(laneKey).kind === 'binary') starts.set(laneKey, start)
+      }
+    } while (cursor !== '0')
+    return { authority, ended, starts }
+  }
+
+  private async trackLaneStarts(roomId: string, inc: string, track: string, on?: RedisClient): Promise<Starts | null> {
+    const starts = new Map<string, LaneRecord>()
+    let authority: string | null = null
+    let ended = false
+    let cursor = '0'
+    do {
+      const page = await this.connection.run(REDIS_COMMANDS.trackLanes, { roomId, inc, track, cursor }, on)
+      if (page === null) return null
+      authority = this.sameAuthority(authority, page)
+      ended = page.ended
+      cursor = page.read.cursor
+      if (page.read.lanes.length === 0) continue
+      const marks = await this.connection.run(
+        REDIS_COMMANDS.laneMarks,
+        { roomId, inc, lanes: page.read.lanes, kit: this.kit },
+        on,
+      )
+      if (marks === null) return null
+      authority = this.sameAuthority(authority, marks)
+      ended = marks.ended
+      for (const [i, laneKey] of page.read.lanes.entries()) {
+        const mark = marks.read[i]
+        if (mark !== undefined && mark !== null) starts.set(laneKey, mark)
+      }
+    } while (cursor !== '0')
+    return { authority, ended, starts }
+  }
+}
+
+/** A binary commit also reaches its member's every-track and its track's every-member
+ *  channels. */
+function commitSendPlace({ lane, everyTrack, everyMember }: CommitChannels): SendPlace {
+  if (everyTrack === null || everyMember === null) return { queue: lane, channels: [lane], failsOn: [lane] }
+  const channels = [lane, everyTrack, everyMember]
+  return { queue: lane, channels, failsOn: channels }
+}
+
+/** An accepted commit, with the delivery its frame's fence token proves. */
+function fencedCommit(accepted: CommitAccepted, fence: DeliveryFence | null): CommitAccepted {
+  if (fence === null) return accepted
+  return { ...accepted, delivery: fence.delivery }
+}
+
+/** The entry of `roomId`'s `listing`: the tag before its version. */
+function directoryEntry(roomId: string, listing: string): DirectoryEntry {
+  const [incTag = listing] = listing.split(' ', 1)
+  return { roomId, incTag, version: listing }
+}

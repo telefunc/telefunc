@@ -32,7 +32,7 @@ async function startServer() {
     res.send(body)
   })
 
-  app.get('*', async (req, res, next) => {
+  app.get('/{*splat}', async (req, res, next) => {
     const pageContextInit = {
       urlOriginal: req.originalUrl,
     }

@@ -1,0 +1,132 @@
+export { awarenessOf, watchingAwareness }
+export type { Me }
+
+import type { LocalParticipant, ParticipantMeta } from '@telefunc/room'
+import { roomOfHeld } from '@telefunc/room/__internal'
+import { createEncoder, toUint8Array, writeVarString, writeVarUint } from 'lib0/encoding'
+import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
+import type { PageDoc } from '../page/PageDoc.js'
+import { assertUsage } from '../shared/assertUsage.js'
+import { whileHeld } from '../shared/whileHeld.js'
+import { STATE_MAX_LENGTH } from './carets.js'
+import type { PageCarets } from './PageCarets.js'
+
+type Me = { readonly id: string; onLeave: LocalParticipant['onLeave'] }
+/** What a participant shows: the state their editor set, as JSON, and the participant's `meta`. */
+type Shown = { state: string; meta: ParticipantMeta }
+
+const awarenesses = new WeakMap<Me, WeakMap<PageDoc, Awareness>>()
+const watching = new WeakMap<PageDoc, Awareness>()
+
+/** The awareness of `me` in `doc`, whose local state the others see until `me` leaves the room. */
+function awarenessOf(doc: PageDoc, me: Me): Awareness {
+  const ofMe = awarenesses.get(me) ?? new WeakMap<PageDoc, Awareness>()
+  awarenesses.set(me, ofMe)
+  const existing = ofMe.get(doc)
+  if (existing) return existing
+
+  const { _carets: carets } = doc
+  const { id } = me
+  const roomId = roomOfHeld(id)
+  // Of one that left, no room is known
+  assertUsage(!roomId || roomId === carets.roomId, 'doc.awareness(me): `me` should be in the room of the doc')
+  const awareness = new Awareness(doc)
+  follow(carets, awareness)
+  awareness.on('change', (_changes: unknown, origin: unknown) => {
+    if (origin === 'local') carets.show([id, awareness.clientID, localStateOf(awareness)])
+  })
+  carets.show([id, awareness.clientID, localStateOf(awareness)])
+  const stopWaiting = me.onLeave(whileHeld(awareness, showNothing))
+  awareness.on('destroy', () => {
+    stopWaiting()
+    ofMe.delete(doc)
+  })
+  ofMe.set(doc, awareness)
+  return awareness
+}
+
+/** Outside of `awarenessOf()`, where it would hold the doc: `me` keeps it after the app dropped both. */
+function showNothing(awareness: Awareness): void {
+  awareness.setLocalState(null)
+}
+
+/** As JSON, which Yjs sends too: an editor's caret position is a class instance. */
+function localStateOf(awareness: Awareness): string | null {
+  const state = awareness.getLocalState()
+  if (state === null) return null
+  const json = JSON.stringify(state)
+  assertUsage(
+    json.length <= STATE_MAX_LENGTH,
+    `The state in doc.awareness(me) should be at most ${STATE_MAX_LENGTH} characters of JSON`,
+  )
+  return json
+}
+
+/** The awareness of `doc` for a page that watches: what an editor sets there is shown to nobody. */
+function watchingAwareness(doc: PageDoc): Awareness {
+  const existing = watching.get(doc)
+  if (existing) return existing
+  const awareness = new Awareness(doc)
+  awareness.setLocalState(null)
+  follow(doc._carets, awareness)
+  awareness.on('destroy', () => watching.delete(doc))
+  watching.set(doc, awareness)
+  return awareness
+}
+
+/** Shows the others' carets in `awareness` until it is destroyed. */
+function follow(carets: PageCarets, awareness: Awareness): void {
+  assertUsage(carets.isOnPage, 'Call doc.awareness() on the page')
+  // The server knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
+  clearInterval(awareness._checkInterval)
+  const shown = new Map<number, Shown>()
+  const update = () => show(awareness, shown, shownIn(carets, awareness.doc.clientID))
+  update()
+  awareness.on('destroy', carets.watch(update))
+}
+
+/** The carets of others by Yjs client. Of two participants with one ID, as when a page lost its server and joined
+ *  again, it is the one who joined last. */
+function shownIn(carets: PageCarets, ownClientID: number): Map<number, Shown> {
+  const shown = new Map<number, Shown>()
+  for (const { clientID, state, meta } of carets.others.values()) {
+    if (clientID !== ownClientID) shown.set(clientID, { state, meta })
+  }
+  return shown
+}
+
+/** Makes `awareness` show `next` and nobody else, `shown` being what it showed. */
+function show(awareness: Awareness, shown: Map<number, Shown>, next: Map<number, Shown>): void {
+  const changed = [...next].filter(([id, { state, meta }]) => {
+    const before = shown.get(id)
+    return before?.state !== state || before.meta !== meta
+  })
+  const gone = [...shown.keys()].filter((id) => !next.has(id))
+  removeAwarenessStates(awareness, gone, 'room')
+  for (const id of gone) shown.delete(id)
+
+  const encoder = createEncoder()
+  writeVarUint(encoder, changed.length)
+  for (const [id, caret] of changed) {
+    writeVarUint(encoder, id)
+    writeVarUint(encoder, (awareness.meta.get(id)?.clock ?? 0) + 1)
+    writeVarString(encoder, JSON.stringify(named(caret)))
+    shown.set(id, caret)
+  }
+  applyAwarenessUpdate(awareness, toUint8Array(encoder), 'room')
+}
+
+/** The state with the participant's `meta` as its `user`, so that nobody shows a caret under someone else's name. */
+function named({ state, meta }: Shown): Record<string, unknown> {
+  const { user, ...rest } = fieldsOf(state)
+  return { ...rest, user: Object.assign({}, user, meta) }
+}
+
+/** A page can send anything as its state. */
+function fieldsOf(json: string): Record<string, unknown> {
+  try {
+    return { ...JSON.parse(json) }
+  } catch {
+    return {}
+  }
+}

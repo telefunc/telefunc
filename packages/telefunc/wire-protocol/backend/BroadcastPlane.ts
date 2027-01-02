@@ -1,0 +1,83 @@
+export { BroadcastPlane }
+
+import { SharedSubscriptions, type BackendSubscription, type SourceRules } from './SharedSubscriptions.js'
+import {
+  broadcastRouteKey,
+  type BackendListener,
+  type BroadcastDriver,
+  type BroadcastPayload,
+  type BroadcastRoute,
+  type PublishResult,
+} from './driver.js'
+import type { BroadcastKind } from '../wire/payloads.js'
+import type { ChannelPublishAck } from '../channel/channel.js'
+import { assertDriverOrdering } from './driverOrdering.js'
+import { isPromise } from '../../utils/isPromise.js'
+
+type PlaneSubscribeOptions<Kind extends BroadcastKind> = {
+  route: BroadcastRoute<Kind>
+  listener: BackendListener<BroadcastPayload<Kind>>
+}
+
+const broadcastSources: SourceRules<BroadcastRoute> = {
+  key: broadcastRouteKey,
+  // A route's subscriptions on a host reach its listeners.
+  holder: broadcastRouteKey,
+}
+
+/** What core consumes: Broadcast on a driver, its publishes checked, its
+ *  subscriptions shared by route and host. */
+class BroadcastPlane {
+  private readonly driver: BroadcastDriver
+  private readonly subscriptions: SharedSubscriptions<BroadcastRoute>
+
+  constructor(driver: BroadcastDriver) {
+    this.driver = driver
+    this.subscriptions = new SharedSubscriptions({ driver, sources: broadcastSources })
+  }
+
+  /** Publishes `payload` as it is at the call. */
+  publish<Kind extends BroadcastKind>(
+    route: BroadcastRoute<Kind>,
+    payload: BroadcastPayload<Kind>,
+  ): ChannelPublishAck | Promise<ChannelPublishAck> {
+    const result = this.driver.publish(route, payload)
+    if (!isPromise(result)) return toAck(route.key, result)
+    return result.then((receipt) => toAck(route.key, receipt))
+  }
+
+  subscribe<Kind extends BroadcastKind>({ route, listener }: PlaneSubscribeOptions<Kind>): BackendSubscription {
+    return this.subscriptions.subscribe({
+      source: route,
+      delivers: route.kind,
+      listener: this.fromNow(listener),
+    })
+  }
+
+  /** `listener`, which gets only what is published from now on: the
+   *  in-memory backend may still hold publishes made before, which it fixed
+   *  the recipients of as they were made. */
+  fromNow<Listener extends (a: never, b: never) => unknown>(listener: Listener): Listener {
+    let live = false
+    const gated = this.driver.afterQueued?.(() => {
+      live = true
+    })
+    if (!gated) return listener
+    const gatedListener = (a: never, b: never) => {
+      // Skipped, it answers nothing, as a listener may.
+      if (!live) return undefined
+      return listener(a, b)
+    }
+    return gatedListener as Listener
+  }
+
+  dispose(): void {
+    this.subscriptions.dispose()
+  }
+}
+
+/** The driver's receipt as the public ack, carrying its key like a subscriber's `info`. */
+function toAck(key: string, result: PublishResult): ChannelPublishAck {
+  assertDriverOrdering(result)
+  return { key, seq: result.seq, timestamp: result.timestamp }
+}

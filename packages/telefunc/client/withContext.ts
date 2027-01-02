@@ -2,6 +2,9 @@ export { withContext, getPendingContext }
 export type { ClientCallContext, StreamTransport }
 
 import { getGlobalObject } from '../utils/getGlobalObject.js'
+import { assertDuration } from '../utils/assertDuration.js'
+import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
+import { TIMER_DELAY_MAX_MS } from '../wire-protocol/constants.js'
 import type { StreamTransport, ChannelTransports } from '../wire-protocol/constants.js'
 
 const globalObject = getGlobalObject<{ pendingContext: ClientCallContext | null }>('withContext.ts', {
@@ -18,7 +21,10 @@ type ChannelCallContext = {
   transports?: ChannelTransports
   /** Cache key — calls sharing it share a `ClientConnection`; distinct keys are isolated. */
   connectionKey?: string
-  /** How long (ms) to keep the underlying transport alive after all channels close. Default: 60 000. Pass 0 to dispose immediately. */
+  /** Milliseconds to keep the connection alive after its last channel closes. Use `0` to close it after the pending sends.
+   * https://telefunc.com/withContext
+   * @default 60000
+   */
   idleTimeout?: number
 }
 
@@ -47,6 +53,11 @@ type ClientCallContext = {
  *  ```
  */
 function withContext<F extends (...args: any[]) => any>(telefunc: F, context: ClientCallContext): F {
+  if (context.telefuncUrl !== undefined) assertTelefuncUrl(context.telefuncUrl)
+  const idleTimeout = context.channel?.idleTimeout
+  if (idleTimeout !== undefined) {
+    assertDuration(idleTimeout, "withContext()'s channel.idleTimeout", TIMER_DELAY_MAX_MS, 'the longest a timer waits')
+  }
   return ((...args: any[]) => {
     globalObject.pendingContext = context
     try {
