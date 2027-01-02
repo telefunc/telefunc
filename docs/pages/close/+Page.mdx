@@ -6,7 +6,7 @@ Close what a telefunction returned, as soon as you want.
 
 ## When to close{#when-to-close}
 
-<Link href="/stream">Streams</Link> close by themselves when your page stops using them, so you usually don't need to close anything.
+What a telefunction returns closes by itself when your page stops using it, so you usually don't need to close anything.
 
 > **How does it work?** When your page drops its last reference to a stream, such as a function you returned, the browser's garbage collector clears it. A few seconds later, the stream is closed on your server too.
 
@@ -70,4 +70,4 @@ To close everything from your server, use <Link href="/getContext#close">`getCon
 ## See also
 
 - <Link href="/onClose" />
-- <Link href="/stream" />
+- <Link href="/realtime" />

@@ -25,7 +25,6 @@ const redirects = {
   '/abort-vs-error': '/Abort',
   '/form-validation': '/validation#a-form-with-several-fields',
   '/multiple-clients': '/createClient#several-servers',
-  '/tanstack-query': '/live#tanstack-query',
   '/room-config': '/room-methods#room-options',
   '/telefuncUrl': '/config#telefuncurl',
   '/headers': '/config#headers',

@@ -1,20 +1,6 @@
 import { Link } from '@gemstack/docpress'
-import { Checks } from '../../components/Checks/Checks'
 
-Return something that stays alive, and your page gets the updates:
-
-| You build | You return |
-|---|---|
-| A list that stays up to date, such as to-dos or notifications | <Link href="/live">A query with `.live()`</Link> |
-| An AI answer, word by word | <Link href="#async-generator">An `async function*`</Link> |
-| A chat, cursors, who's online | <Link href="/room">A `Room`</Link> |
-| A text or a drawing that people edit together | <Link href="/yjs">A `Doc`</Link> |
-| A game or a bot that runs on your server | <Link href="/room-host">`Room.host()`</Link> |
-| A line in both directions, such as a voice call with an AI | <Link href="/channel">A `Channel`</Link> |
-| A slow part of a page, such as a report | <Link href="#multiple-promise">A promise</Link> |
-| A notice in a user's open tabs, such as "Your export is ready" | <Link href="/broadcast">A `BroadcastChannel`</Link> |
-
-To show the progress of a job, take a <Link href="#callback">function of the page</Link> as an argument.
+Show an AI answer word by word, the progress of a job, or each part of a page as soon as it's ready.
 
 ## `async function*`{#async-generator}
 
@@ -157,18 +143,6 @@ const blob = await new Response(compressed).blob()
 ```
 
 To send and receive files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
-
-## Seamless DX
-
-<Checks>
-
-- **Transport** — Telefunc streams over HTTP and <Link href="/transport">switches from SSE to WebSocket</Link> for channels when available.
-- **Backpressure** — <Link href="/channel#binary-data">await each send</Link> and a slow receiver sets the pace.
-- **Reconnection** — channels and callbacks <Link href="/delivery">reconnect automatically</Link>. For a generator, choose the <Link href="/transport#stream-transport">channel transport</Link> to reconnect.
-
-</Checks>
-
-> Telefunc Stream is in beta: an update can change its API.
 
 ## Stop and clean up{#cleanup}
 

@@ -6,7 +6,26 @@ A telefunction returns a <Link href="/live">live query</Link> on its own. To com
 
 ## Live query
 
-What the page gets from `const todos = await onLoad()`:
+What the page gets from `const todos = await onLoad()`, here a `Live<Todo[]>`:
+
+```ts
+// From '@telefunc/live'
+
+type Live<T> = {
+  readonly data: T
+  readonly isConnected: boolean
+  readonly isClosed: boolean
+  readonly closed: Promise<Error | null>
+  onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onDisconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onReconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  onClose(callback: (err: Error | null) => void, opts?: { signal?: AbortSignal }): () => void
+  close(): Promise<Error | null>
+}
+```
+
+Each `on…()` returns a function that removes the callback.
 
 | Method | What it does |
 |---|---|
@@ -21,7 +40,7 @@ What the page gets from `const todos = await onLoad()`:
 
 ## `watch()`
 
-A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, from `@telefunc/live/tanstack-query`: `watch(onLoad, ...args)`.
+A query function for <Link href="/tanstack-query#live">TanStack Query</Link>, from `@telefunc/live/tanstack-query`: `watch(onLoad, ...args)`.
 
 ## `derived()`{#derived}
 

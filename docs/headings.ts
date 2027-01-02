@@ -11,7 +11,6 @@ import type {
 import iconApi from './icons/nav/api.svg'
 import iconDemos from './icons/nav/demos.svg'
 import iconGuides from './icons/nav/guides.svg'
-import iconStart from './icons/nav/start.svg'
 
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {
   category: CategoryNames | 'Miscellaneous'
@@ -22,17 +21,21 @@ type HeadingsURL = ExtractHeadingUrl<(typeof headings)[number]> | ExtractHeading
 type ExtractCategoryName<C> = C extends { name: infer N extends string } ? N : C extends string ? C : never
 type CategoryNames = ExtractCategoryName<(typeof categories)[number]>
 
-const categories = ['Get started', 'Guides', 'API', 'Demos', 'Miscellaneous'] as const satisfies Config['categories']
+const categories = ['Docs', 'API', 'Demos', 'Miscellaneous'] as const satisfies Config['categories']
 
 const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
-  // #region Get started
+  // #region Docs
   {
     level: 1,
+    title: 'Docs',
+    titleIcon: iconGuides,
+    color: '#ffd511',
+  },
+  {
+    level: 4,
     title: 'Get started',
-    titleIcon: iconStart,
-    color: '#74d717',
   },
   {
     level: 2,
@@ -41,27 +44,27 @@ const headings = [
     url: '/',
   },
   {
-    level: 4,
-    title: 'Your first app',
-  },
-  {
     level: 2,
     title: 'Installation',
     url: '/start',
   },
   {
     level: 2,
-    title: 'Database',
+    title: 'Why Telefunc?',
+    url: '/why-telefunc',
+  },
+  {
+    level: 4,
+    title: 'Your app',
+  },
+  {
+    level: 2,
+    title: 'Load and save data',
     url: '/database',
   },
   {
     level: 2,
-    title: 'Live queries',
-    url: '/live',
-  },
-  {
-    level: 2,
-    title: 'Who’s signed in?',
+    title: 'Signed-in user',
     url: '/authentication',
   },
   {
@@ -80,41 +83,24 @@ const headings = [
     url: '/error-handling',
   },
   {
-    level: 4,
-    title: 'Switch to Telefunc',
+    level: 2,
+    title: 'Server rendering',
+    url: '/ssr',
   },
   {
     level: 2,
-    title: 'Coming from tRPC',
-    url: '/trpc',
+    title: 'TanStack Query',
+    url: '/tanstack-query',
   },
   {
     level: 2,
-    title: 'Migrate from 0.4',
-    url: '/migration',
-  },
-  {
-    level: 4,
-    title: 'Background',
+    title: 'Best practices',
+    url: '/best-practices',
   },
   {
     level: 2,
-    title: 'Why Telefunc?',
-    url: '/why-telefunc',
-  },
-  {
-    level: 2,
-    title: 'RPC, REST or GraphQL?',
-    url: '/schemaless',
-  },
-  // #endregion
-
-  // #region Guides
-  {
-    level: 1,
-    title: 'Guides',
-    titleIcon: iconGuides,
-    color: '#ffd511',
+    title: 'Testing',
+    url: '/testing',
   },
   {
     level: 4,
@@ -122,9 +108,15 @@ const headings = [
   },
   {
     level: 2,
-    titleInNav: 'Overview',
+    titleInNav: 'Which one to use',
     title: 'Realtime',
-    url: '/stream',
+    url: '/realtime',
+  },
+  {
+    level: 2,
+    title: 'Live queries',
+    url: '/live',
+    sectionTitles: ['What can be live', 'Each user’s own rows', 'Combine queries', 'How it works'],
   },
   {
     level: 2,
@@ -139,8 +131,8 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Games and bots',
-    url: '/room-host',
+    title: 'Streaming',
+    url: '/stream',
   },
   {
     level: 2,
@@ -154,27 +146,13 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Games and bots',
+    url: '/room-host',
+  },
+  {
+    level: 2,
     title: 'Delivery guarantees',
     url: '/delivery',
-  },
-  {
-    level: 4,
-    title: 'Your app',
-  },
-  {
-    level: 2,
-    title: 'Server rendering',
-    url: '/ssr',
-  },
-  {
-    level: 2,
-    title: 'Best practices',
-    url: '/best-practices',
-  },
-  {
-    level: 2,
-    title: 'Testing',
-    url: '/testing',
   },
   {
     level: 4,
@@ -238,6 +216,25 @@ const headings = [
     level: 2,
     title: 'RxJS',
     url: '/rxjs',
+  },
+  {
+    level: 4,
+    title: 'Switch to Telefunc',
+  },
+  {
+    level: 2,
+    title: 'Coming from tRPC',
+    url: '/trpc',
+  },
+  {
+    level: 2,
+    title: 'Migrate from 0.4',
+    url: '/migration',
+  },
+  {
+    level: 2,
+    title: 'RPC, REST or GraphQL?',
+    url: '/schemaless',
   },
   // #endregion
 

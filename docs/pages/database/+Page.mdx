@@ -77,4 +77,50 @@ addButton.onclick = async () => {
 
 To have the to-dos in your page's HTML already, call `onLoad()` while your server <Link href="/ssr">renders the page</Link>.
 
-Next, <Link href="/live">keep the list up to date on every screen</Link>.
+## On every screen{#live}
+
+Add `.live()` to the same query, and the list updates by itself when anybody adds a to-do:
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await Todo.all().live() // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await db.select().from(todos).live() // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onLoad() {
+  return await db.selectFrom('todos').selectAll().execute().live() // [!code highlight]
+}
+```
+:::
+
+```ts ts-only
+// TodoList.ts
+// Environment: client
+
+const todos = await onLoad()
+render(todos.data)
+todos.onChange(() => render(todos.data)) // [!code highlight]
+```
+
+Next, <Link href="/live">set up live queries</Link>.
