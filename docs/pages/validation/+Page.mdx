@@ -89,25 +89,7 @@ if (res?.errors) showErrors(res.errors)
 // { email: ['Enter a valid email address.'] }
 ```
 
-## Show it while they type
-
-Move the schema to a file of its own, and use it on the page too:
-
-```ts ts-only
-// SignUp.ts
-// Environment: client
-
-import { z } from 'zod'
-import { User } from './User'
-
-form.oninput = () => {
-  const { error } = User.safeParse(Object.fromEntries(new FormData(form)))
-  if (error) showErrors(z.flattenError(error).fieldErrors)
-  else clearErrors()
-}
-```
-
-Keep the check in your telefunction, because anyone can call it without your form.
+To show the messages while people type, use the same schema on the page too. Keep the check in your telefunction, because anyone can call it without your form.
 
 ## In JavaScript, or without the plugin{#shield}
 

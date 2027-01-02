@@ -25,7 +25,7 @@ npm install @telefunc/postgres postgres
 
 ## Connect to Postgres{#use-postgres-js}
 
-Before using Broadcast or Room, connect every server directly to the same Postgres database (14 or later).
+Connect every server to the same Postgres database (14 or later). Use its direct address, not a transaction pooler such as Supabase's port 6543 or Neon's `-pooler` address.
 
 :::Choice{#pg}
 ```ts
@@ -55,13 +55,13 @@ installPostgres(sql)
 ```
 :::
 
-Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
+Then turn on <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
 
 On first use, Telefunc creates the `telefunc` schema. Leave it out of your app's migrations.
 
 > If your app can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
 
-Allow up to five extra connections per server (one for notifications and four for queries). Enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
+Each server uses up to five connections more.
 
 ## When Postgres is away{#errors}
 

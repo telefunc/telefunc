@@ -14,7 +14,7 @@ const file = input.files?.[0] // From <input type="file">
 if (file) await onUpload(file)
 ```
 
-On Node.js, create an `uploads` folder and save the file as it arrives:
+Save the file as it arrives, for example to a folder in Node.js:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -28,7 +28,7 @@ export async function onUpload(file: File) {
 }
 ```
 
-With `file.stream()`, your server saves each part as it arrives. For a small file, use `await file.text()` or `await file.arrayBuffer()`.
+For a small file, use `await file.text()` or `await file.arrayBuffer()`.
 
 > You can read each file once. Read several files in the order you sent them, or all at once with `Promise.all()`.
 
@@ -95,13 +95,19 @@ Pass the pending call to <Link href="/close#abort">`abort()`</Link>:
 // FileUpload.ts
 // Environment: client
 
-import { abort } from 'telefunc/client'
+import { Abort, abort } from 'telefunc/client'
 
 const uploading = onUpload(file)
 cancelButton.onclick = () => abort(uploading)
+
+try {
+  await uploading
+} catch (err) {
+  if (!(err instanceof Abort)) throw err
+}
 ```
 
-`await uploading` then throws an <Link href="/Abort">`Abort`</Link>. On your server, reading the file throws too, so you can delete what you've saved so far.
+On your server, reading the file throws too, so you can delete what you've saved so far.
 
 ## Live audio and other feeds{#streaming-strategies}
 

@@ -67,7 +67,7 @@ const editor = new EditorView({
 
 </Checks>
 
-When you close the editor, call `editor.destroy()` and `await doc.leave()` to send your last edits.
+When the editor goes away, call `editor.destroy()`, and <Link href="/close">`close(doc)`</Link> to send your last edits.
 
 ## Save the document
 
@@ -118,9 +118,7 @@ const { room, me, doc } = await onOpenDoc(docId)
 const extensions = [yCollab(text, doc.awareness(me))] // [!code highlight]
 ```
 
-Everyone sees the others' carets, with the name and color from `me.meta`. With `room` and `me` you can also add a <Link href="/room">chat and mouse pointers</Link>.
-
-When the editor closes, call <Link href="/close">`close({ room, me, doc })`</Link>.
+Everyone sees the others' carets, with the name and color from `me.meta`. With `room` and `me` you can also add a <Link href="/room">chat and mouse pointers</Link>. Close all of them with `close({ room, me, doc })`.
 
 ## Use it with TipTap{#use-it-with-tiptap}
 
@@ -154,10 +152,11 @@ import { Abort, Broadcast, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const user = getSignedInUser()
-  if (!(await canOpen(user, docId))) throw Abort()
-
   const { abort, onClose } = getContext()
-  onClose(Broadcast.subscribe(`access:${user.id}`, () => abort())) // [!code highlight]
+  const unsubscribe = Broadcast.subscribe(`access:${user.id}`, () => abort()) // [!code highlight]
+  onClose(unsubscribe)
+  await unsubscribe.opened // Before the check, so that no change is missed
+  if (!(await canOpen(user, docId))) throw Abort()
 
   // ... open the document as above
   Doc.allow(doc, { edit: await canEdit(user, docId) }) // [!code highlight]
@@ -178,7 +177,7 @@ The page's `doc.onClose()` gets an <Link href="/Abort">`Abort`</Link>. Without `
 
 ### Check what people write{#moderate}
 
-Pass a function, and `after` is the document with the change in it:
+Pass a function, and `after` is the document with the changes in it:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -189,7 +188,7 @@ Doc.allow(doc, {
 })
 ```
 
-It runs for every letter, so don't wait for a database in it. If it returns `false`, or an edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes the change:
+If it returns `false`, or an edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes the change:
 
 ```ts
 // Editor.ts
@@ -221,11 +220,11 @@ import { getSignedInUser } from './getSignedInUser'
 
 export async function onOpenCard(cardId: string) {
   const user = getSignedInUser()
-  const { boardId } = await db.cards.get(cardId)
-  if (!(await canOpen(user, boardId))) throw Abort()
-  const room = await Room.getOrCreate(`board:${boardId}`)
+  const card = await db.cards.get(cardId)
+  if (!card || !(await canOpen(user, card.boardId))) throw Abort()
+  const room = await Room.getOrCreate(`board:${card.boardId}`)
   const doc = await Doc.open({ room, name: `card:${cardId}` })
-  Doc.allow(doc, { edit: await canEdit(user, boardId) })
+  Doc.allow(doc, { edit: await canEdit(user, card.boardId) })
   return { doc }
 }
 ```
@@ -234,11 +233,12 @@ export async function onOpenCard(cardId: string) {
 // Board.ts
 // Environment: client
 
+import { close } from 'telefunc/client'
 import { onOpenCard } from './Board.telefunc'
 
 const { doc } = await onOpenCard('42')
 showEditor(doc)
-onCloseCard(() => doc.leave()) // Stay on the board
+onCloseCard(() => close(doc)) // Stay on the board
 ```
 
 For several files in one document, give each its own text: `doc.getText('main.ts')`.

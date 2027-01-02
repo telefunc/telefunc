@@ -2,10 +2,10 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-You can run the same telefunctions on several servers. Channels, rooms, documents and live queries need servers that keep connections open, such as Node.js or <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
+On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc does all of this for you. On your own servers:
 
-- Enable <Link href="#sticky-sessions">sticky sessions</Link> for anything that uses a channel, including callbacks, broadcasts, rooms, documents and live queries.
-- To share rooms, documents, broadcasts and live queries across servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. If you already use Postgres, start there. For a high volume of messages, use Redis.
+- Turn on <Link href="#sticky-sessions">sticky sessions</Link>, so that a page finds its callbacks, rooms, documents and live queries again when it reconnects.
+- Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so that people on different servers share them. If you already use Postgres, start there. For a high volume of messages, use Redis.
 
 > Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, need neither.
 
@@ -46,6 +46,10 @@ location /_telefunc {
 }
 ```
 
+### Check it
+
+Add a response header with the server's name. In your browser's Network tab, check that every `/_telefunc` request reaches the same server, even after you go offline briefly and reconnect.
+
 ### HAProxy
 
 ```
@@ -82,17 +86,9 @@ example.com {
 
 In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
 
-### Check it
-
-Add a response header with the server's name. In your browser's Network tab, check that every `/_telefunc` request reaches the same server, even after you go offline briefly and reconnect.
-
 ## Broadcast
 
 If you only need broadcasts, use your own broker with <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Sharing rooms across servers requires Postgres, Redis or Cloudflare.
-
-## Cloudflare
-
-On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc routes each session and shares rooms and broadcasts across regions for you. Increase capacity with <Link href="/stream/cloudflare#scaling">`scale`</Link>.
 
 ## See also
 

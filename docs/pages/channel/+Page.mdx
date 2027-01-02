@@ -1,47 +1,50 @@
 import { Link } from '@gemstack/docpress'
 
-A channel connects one page and your server. Both can send messages until one of them closes it.
-
-Here's a clock that sends the time once a second:
+A channel is an open line between one page and your server. Both can send at any time, text or bytes, as in a voice call with an AI:
 
 ```ts ts-only
-// Clock.telefunc.ts
+// Call.telefunc.ts
 // Environment: server
 
 import { Channel } from 'telefunc'
 
-export async function onClock() {
-  const channel = new Channel<never, number>()
-  const interval = setInterval(() => channel.send(Date.now()), 1000)
-  channel.onClose(() => clearInterval(interval))
+export async function onCall() {
+  const channel = new Channel()
+  const call = ai.startCall({
+    onSpeech: (audio) => channel.sendBinary(audio),
+  })
+  channel.listenBinary((audio) => call.hear(audio))
+  channel.onClose(() => call.end())
   return channel.client
 }
 ```
 
 ```ts
-// Clock.ts
+// Call.ts
 // Environment: client
 
-import { onClock } from './Clock.telefunc'
+import { onCall } from './Call.telefunc'
 
-const channel = await onClock()
-channel.listen((time) => showTime(time))
+const channel = await onCall()
+channel.listenBinary((audio) => play(audio))
+onMicrophone((audio) => channel.sendBinary(audio))
+hangUpButton.onclick = () => channel.close()
 ```
 
-The channel stays open after the telefunction returned, until either side calls `channel.close()` or the visitor leaves the page.
+If only your server sends, an <Link href="/stream#async-generator">`async function*`</Link> is simpler.
 
-## Send both ways{#typescript}
+## Send messages with types{#typescript}
 
 Give the channel two types: what the page sends, and what your server sends. What a listener returns is the answer:
 
 ```ts ts-only
-// Game.telefunc.ts
+// Chess.telefunc.ts
 // Environment: server
 
 import { Channel } from 'telefunc'
 
 type FromPage = (move: { from: string; to: string }) => { board: string }
-type FromServer = (event: { type: 'opponent-moved'; board: string }) => void
+type FromServer = (event: { type: 'computer-moved'; board: string }) => void
 
 export async function onPlay() {
   const channel = new Channel<FromPage, FromServer>()
@@ -51,12 +54,13 @@ export async function onPlay() {
 ```
 
 ```ts
-// Game.ts
+// Chess.ts
 // Environment: client
 
-import { onPlay } from './Game.telefunc'
+import { onPlay } from './Chess.telefunc'
 
 const channel = await onPlay()
+channel.listen(({ board }) => showBoard(board)) // The computer moved
 const { board } = await channel.send({ from: 'e2', to: 'e4' }, { ack: true }) // [!code highlight]
 showBoard(board)
 ```
@@ -65,43 +69,41 @@ Your server <Link href="/validation">checks</Link> what the page sends against i
 
 ## Send only the newest{#skip-to-the-newest}
 
-With `lossy: true`, a receiver that falls behind skips to the newest message:
-
-```ts
-// Pointer.ts
-// Environment: client
-
-// While dragging
-await channel.send({ x, y }, { lossy: true })
-// The final position, never skipped
-await channel.send({ x, y })
-```
-
-## Send bytes{#binary-data}
-
-Await each `sendBinary()`, so that a slow receiver sets the pace:
+With `lossy: true`, a receiver that falls behind skips to the newest message, here for the remote control of a camera:
 
 ```ts
 // Camera.ts
 // Environment: client
 
-for (const frame of frames) await channel.sendBinary(frame)
+// While dragging
+await channel.send({ pan, tilt }, { lossy: true })
+// The final position, never skipped
+await channel.send({ pan, tilt })
 ```
 
-On the other side, use `channel.listenBinary((bytes) => …)`. Await `send()` in the same way when you send a lot, or it throws a `ChannelOverflowError`.
+## Send a lot{#binary-data}
+
+Await each send, so that a slow receiver sets the pace:
+
+```ts
+// Recording.ts
+// Environment: client
+
+for (const part of parts) await channel.sendBinary(part)
+```
 
 ## Show the connection{#reconnection}
 
-A channel reconnects by itself and then <Link href="/delivery">sends what was missed</Link>. Tell the user while it's away:
+A channel reconnects by itself and then <Link href="/delivery">catches up</Link>. Tell the user while it's away:
 
 ```ts
-// Clock.ts
+// Call.ts
 // Environment: client
 
 channel.onChange(() => {
-  if (channel.isClosed) showMessage('Clock stopped')
-  else if (!channel.isConnected) showMessage('Reconnecting…')
-  else showMessage('Connected')
+  if (channel.isClosed) showStatus('The call has ended')
+  else if (!channel.isConnected) showStatus('Reconnecting…')
+  else showStatus('Connected')
 })
 ```
 

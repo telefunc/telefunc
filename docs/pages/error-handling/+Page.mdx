@@ -9,8 +9,9 @@ Return it, as you do with <Link href="/validation#your-own-rules">your own rules
 // Environment: server
 
 export async function onImport(file: File) {
+  const text = await file.text()
   try {
-    return { todos: parseCsv(await file.text()) }
+    return { todos: parseCsv(text) }
   } catch {
     return { error: 'This is not a valid CSV file.' }
   }
@@ -33,22 +34,22 @@ else showError(res.error)
 If a telefunction has a bug, the call throws:
 
 ```ts
-// hello.telefunc.ts
+// Hello.telefunc.ts
 // Environment: server
 
-export async function hello(name: string) {
+export async function onHello(name: string) {
   return 'Hello ' + namee // Typo: it's `name`
 }
 ```
 
 ```ts
-// hello.ts
+// Hello.ts
 // Environment: client
 
-import { hello } from './hello.telefunc'
+import { onHello } from './Hello.telefunc'
 
 try {
-  await hello('Eva')
+  await onHello('Eva')
 } catch {
   // The browser only learns "Internal Server Error"
   showError('Something went wrong. Try again later.')
@@ -79,7 +80,8 @@ import { NetworkError } from 'telefunc/client'
 import { onNewTodo } from './TodoList.telefunc'
 
 try {
-  await onNewTodo(text)
+  const res = await onNewTodo(input.value)
+  if (res?.error) showError(res.error)
 } catch (err) {
   if (!(err instanceof NetworkError)) throw err
   showError('No connection. Try again.')
@@ -88,4 +90,4 @@ try {
 
 See <Link href="/errors">all errors</Link> that a call can throw.
 
-Your app now has all it needs. Next, <Link href="/stream">build something realtime</Link>.
+Next, <Link href="/stream">build something realtime</Link>.

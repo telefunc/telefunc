@@ -151,6 +151,27 @@ export class TodoList {
 ```
 :::
 
+## The signed-in user{#context}
+
+Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>.
+
+:::Choice{id="Next.js"}
+In a Server Component, pass the user with the call:
+
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { headers } from 'next/headers'
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
+import { onLoad } from './TodoList.telefunc'
+
+const user = await getUser(await headers())
+const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
+```
+:::
+
 ## Live queries
 
 With [TanStack Query's server rendering](https://tanstack.com/query/latest/docs/framework/react/guides/ssr), <Link href="/live#tanstack-query">`watch()`</Link> keeps the rendered rows up to date in the browser:
@@ -183,23 +204,6 @@ const { data: todos } = useQuery({
   initialData: rows,
   refetchOnMount: 'always', // Starts listening
 })
-```
-
-## The signed-in user{#context}
-
-Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>. In a Next.js Server Component, pass the user with the call:
-
-```tsx ts-only
-// app/page.tsx
-// Environment: server
-
-import { headers } from 'next/headers'
-import { provideTelefuncContext } from 'telefunc'
-import { getUser } from './auth'
-import { onLoad } from './TodoList.telefunc'
-
-const user = await getUser(await headers())
-const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
 ```
 
 ## Pre-rendered pages{#pre-rendering}

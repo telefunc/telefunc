@@ -115,7 +115,9 @@ Allow your frontend's origin before `app.use()`:
 // server/src/main.ts
 // Environment: server
 
-app.enableCors({ origin: 'https://app.example.com', credentials: true })
-```
+import { config } from 'telefunc'
 
-For WebSocket, <Link href="/transport#websocket">allow the origin</Link> in Telefunc too.
+const origin = 'https://app.example.com'
+app.enableCors({ origin, credentials: true })
+config.channel.allowedOrigins = [origin] // WebSocket
+```

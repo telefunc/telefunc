@@ -60,7 +60,7 @@ export async function onNewTodo(text: string) {
 ```
 :::
 
-Add `.live()` to any query: a list, one row, a count or a join. Only pages whose result may have changed load again.
+Add `.live()` to a query for a list, one row, a count or a join. Only pages whose result may have changed load again.
 
 ## Set it up{#wrap-your-database}
 
@@ -82,7 +82,7 @@ Wrap your database where you create it:
 <KyselySetup />
 :::
 
-It works with Postgres 14 or later (`pg`, Postgres.js 4.3 or later, PGlite) and SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, Cloudflare D1).
+It works with Postgres 14 or later (`pg`, Postgres.js 4.3 or later, PGlite) and SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, and Cloudflare D1 with Drizzle or Kysely).
 
 ## On your page{#show-it}
 
@@ -90,14 +90,22 @@ It works with Postgres 14 or later (`pg`, Postgres.js 4.3 or later, PGlite) and 
 // TodoList.ts
 // Environment: client
 
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 const todos = await onLoad()
 render(todos.data) // The first result
 todos.onChange(() => render(todos.data)) // And each update
+
+addButton.onclick = () => onNewTodo(input.value)
 ```
 
-Call `todos.close()` when the component goes away.
+Call <Link href="/close">`close(todos)`</Link> when your component goes away.
+
+## Which writes update the screen{#limitations}
+
+Telefunc runs `onLoad()` again after a write that may change its result. So only read in it.
+
+Writes from elsewhere, such as `psql` or another app, don't update the screen.
 
 ## With TanStack Query{#tanstack-query}
 
@@ -188,12 +196,6 @@ export async function onLoadSidebar() {
 }
 ```
 :::
-
-## Which writes update the screen{#limitations}
-
-Telefunc runs `onLoad()` again after a write that may change its result. So only read in it.
-
-Writes from elsewhere, such as `psql` or another app, don't update the screen.
 
 ## Several servers{#multiple-servers}
 

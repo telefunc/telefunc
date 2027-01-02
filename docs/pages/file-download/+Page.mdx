@@ -50,10 +50,10 @@ export async function onDownloadVideo() {
 import { onDownloadVideo } from './Video.telefunc'
 
 const video = await onDownloadVideo()
-await video.saveToDisk() // Save launch.mp4
+await video.saveToDisk({ mode: 'opfs' }) // Save launch.mp4
 ```
 
-For large files, `video.saveToOpfs()` keeps the file in your site's own storage. See <Link href="/download#save">all ways to save it</Link>.
+`'opfs'` writes the file to disk as it arrives, in every browser. See <Link href="/download#save">all ways to save it</Link>.
 
 ## Show the progress, and cancel
 

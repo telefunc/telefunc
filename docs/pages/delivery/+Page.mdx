@@ -5,8 +5,8 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 <Checks>
 
-- **Nothing lost when a connection drops** — a page that comes back within a minute gets what it missed.
-- **Nothing twice** — it skips what it already had.
+- **A page catches up after a short disconnect** — it gets what it missed, for up to <Link href="/channel-config">a minute</Link>.
+- **Reconnecting repeats nothing** — the page skips what it already had.
 - **In order** — everyone sees the messages of a broadcast or a room in the same order. On a track, that's true for each sender.
 
 </Checks>
@@ -15,7 +15,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 ## A page goes offline{#reconnection}
 
-It has <Link href="/channel-config">a minute</Link> to come back. If it's away longer, or missed more than your server can hold, its channels close with an <Link href="/errors#channels">error</Link>. Call the telefunction again to open new ones.
+If it's away longer than a minute, or missed more than your server can hold, its channels close with an <Link href="/errors#channels">error</Link>. Call the telefunction again to open new ones.
 
 ## Your server restarts
 
@@ -33,7 +33,7 @@ It catches up when they're back, within <Link href="/broadcast-config">limits yo
 // Environment: client
 
 // Telefunc has the message
-await chat.publish('Hello!')
+await me.publish({ text: 'Hello!' })
 // The other side has it, and answered
 const answer = await channel.send(move, { ack: true })
 ```
@@ -44,22 +44,7 @@ If one of them throws, the message may have arrived anyway. So sending it again 
 
 ## Someone joins later
 
-They get what you send from then on. A room can also <Link href="/room-methods#message-options">keep the latest message</Link> for them.
-
-To load something and then follow it, subscribe first:
-
-```ts
-// Orders.ts
-// Environment: server
-
-import { Broadcast } from 'telefunc'
-
-const unsubscribe = Broadcast.subscribe('orders', addOrder)
-await unsubscribe.opened // [!code highlight]
-const orders = await loadOrders()
-```
-
-On a page, subscribe and then call your telefunction. It runs once the subscription is in effect.
+They get what you send from then on. For what came before, use a <Link href="/live">live query</Link>, or return <Link href="/room#keep-the-chat-history">a room with its history</Link>.
 
 ## Lossy messages
 

@@ -63,7 +63,20 @@ Another server that called `Room.host()` takes over, with the same `host.id` and
 
 ## Bots
 
-A bot needs no host: call `room.join({ hidden: true })` on your server, and it isn't in the list either. It reads the chat with `room.subscribe()`.
+A bot that only answers needs no host. Join it with `hidden: true`, and it isn't in the list of participants:
+
+```ts ts-only
+// bot.ts
+// Environment: server
+
+import { Room, type RoomMeta } from '@telefunc/room'
+
+const room = await Room.getOrCreate<RoomMeta, {}, { text: string }>('general')
+const bot = await room.join({ hidden: true })
+room.subscribe(async ({ text }) => {
+  if (text === '/time') await bot.publish({ text: new Date().toISOString() })
+})
+```
 
 ## See also
 

@@ -9,7 +9,6 @@ Add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-object
 
 - Browsers reconnect to the same Durable Object.
 - Rooms and broadcasts work across regions.
-- You can scale each region separately.
 
 </Checks>
 
@@ -17,7 +16,7 @@ Add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-object
 
 ## Setup
 
-Set `"type": "module"` in `package.json` and install the packages:
+With Vike, follow <Link href="#vike">its own steps</Link>. Otherwise, set `"type": "module"` in `package.json` and install the packages:
 
 ```bash
 npm install telefunc
@@ -80,7 +79,7 @@ export default defineConfig({
 
 Load `main.ts` from `index.html` with `<script type="module" src="./main.ts"></script>`. For example, put the <Link href="/channel">clock</Link> in `main.ts` and `Clock.telefunc.ts`. Run `npx vite dev` to develop.
 
-Put it online, with your new functions for everyone at once:
+If people sign in to your app, <Link href="#context">pass the user</Link>. Then put it online, with your new functions for everyone at once:
 
 ```shell
 npx cf deploy --durable-objects-code-update-mode immediate
@@ -225,7 +224,7 @@ Your Worker sends each page to the Durable Object that holds the connections of 
 
 A room's Durable Object is close to where the room was first used. Its documents use it too, and each broadcast key has one of its own.
 
-If the one with the connections gets too busy, use more:
+To spread the connections of a region over several Durable Objects:
 
 ```ts
 // worker.ts

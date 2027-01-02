@@ -5,16 +5,15 @@ Return something that stays alive, and your page gets the updates:
 
 | You build | You return |
 |---|---|
-| A list that stays up to date | <Link href="/live">A query with `.live()`</Link> |
+| A list that stays up to date, such as to-dos or notifications | <Link href="/live">A query with `.live()`</Link> |
 | An AI answer, word by word | <Link href="#async-generator">An `async function*`</Link> |
-| The progress of an upload or a job | <Link href="#callback">Call a function of the page</Link> |
 | A chat, cursors, who's online | <Link href="/room">A `Room`</Link> |
 | A text or a drawing that people edit together | <Link href="/yjs">A `Doc`</Link> |
 | A game or a bot that runs on your server | <Link href="/room-host">`Room.host()`</Link> |
-| A notification for one user, or news for everyone | <Link href="/broadcast">A `BroadcastChannel`</Link> |
-| Messages between one page and your server | <Link href="/channel">A `Channel`</Link> |
+| A line in both directions, such as a voice call with an AI | <Link href="/channel">A `Channel`</Link> |
+| A slow part of a page, such as a report | <Link href="#multiple-promise">A promise</Link> |
 
-You can mix them in one answer, such as a chat room and a promise for its history.
+For the progress of a job, or a <Link href="/broadcast">notice on all open pages</Link>, take a <Link href="#callback">function of the page</Link> as an argument.
 
 ## `async function*`{#async-generator}
 
@@ -27,6 +26,7 @@ Each `yield` reaches the page right away. Use it for something that ends, such a
 import { getContext } from 'telefunc'
 
 export async function* onAsk(question: string) {
+  // Aborts when the page stops or the visitor leaves
   const { signal } = getContext()
   // The first words reach the page while the AI writes the rest
   yield* ai.streamText({ question, signal })
@@ -46,31 +46,26 @@ for await (const words of answer) appendText(words)
 
 ## Callbacks{#callback}
 
-Your server calls a function of the page, as often as it likes:
+Your server can call a function of the page while it works:
 
 ```ts ts-only
-// News.telefunc.ts
+// Report.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
-
-export async function onSubscribe(onHeadline: (text: string) => void) {
-  // The server calls the browser's function for each headline
-  const unsubscribe = news.subscribe(onHeadline)
-  getContext().onClose(unsubscribe)
-  // The browser can call this function on the server
-  return async () => unsubscribe()
+export async function onCreateReport(onProgress: (percent: number) => void) {
+  const report = await createReport({ onProgress })
+  return report.url
 }
 ```
 
 ```ts
-// News.ts
+// Report.ts
 // Environment: client
 
-import { onSubscribe } from './News.telefunc'
+import { onCreateReport } from './Report.telefunc'
 
-const unsubscribe = await onSubscribe((text) => showHeadline(text))
-stopButton.onclick = () => unsubscribe()
+const url = await onCreateReport((percent) => showProgress(percent))
+showLink(url)
 ```
 
 ### Return a function{#returned-functions}
@@ -163,7 +158,6 @@ To send and receive files, see <Link href="/file-upload" /> and <Link href="/fil
 
 <Checks>
 
-- **Runtime type validation** — Telefunc's Vite and Next.js plugins <Link href="/validation">check what the browser sends against your TypeScript types</Link>.
 - **Transport** — Telefunc streams over HTTP and <Link href="/transport">switches from SSE to WebSocket</Link> for channels when available.
 - **Backpressure** — <Link href="/channel#binary-data">await each send</Link> and a slow receiver sets the pace.
 - **Reconnection** — channels and callbacks <Link href="/delivery">reconnect automatically</Link>. For a generator, choose the <Link href="/transport#stream-transport">channel transport</Link> to reconnect.
