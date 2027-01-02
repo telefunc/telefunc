@@ -10,17 +10,12 @@ const Editor = lazy(async () => ({ default: (await loadingEditor).Editor }))
 function Whiteboard() {
   const { session, problem, isOpening, reopen, invalid } = useSession()
   if (invalid) return <Unavailable start={startNewBoard} />
-  const opening = (
-    <div className="opening">
-      <img src="/telefunc.svg" width="36" height="36" alt="Opening…" />
-    </div>
-  )
   if (!session) {
     if (problem) return <Unavailable message={problem} start={startNewBoard} retry={reopen} busy={isOpening} />
-    return opening
+    return null
   }
   return (
-    <Suspense fallback={opening}>
+    <Suspense fallback={null}>
       <Editor session={session} connection={<Status doc={session.doc} isOpening={isOpening} reopen={reopen} />} />
     </Suspense>
   )

@@ -16,6 +16,15 @@ function Editor({ session, connection }: { session: Session; connection: ReactNo
   const [editor, setEditor] = useState<ExcalidrawImperativeAPI | null>(null)
   const theme = useTheme()
 
+  // Excalidraw reports its first change once it shows the first view. What comes before is drawn at the top left.
+  function open(api: ExcalidrawImperativeAPI) {
+    const stop = api.onChange(async () => {
+      stop()
+      await document.fonts.ready
+      setEditor(api)
+    })
+  }
+
   useEffect(() => {
     if (editor) return dragToDrawLines(editor)
   }, [editor])
@@ -33,9 +42,9 @@ function Editor({ session, connection }: { session: Session; connection: ReactNo
   return (
     <>
       <Invite session={session} editor={editor} connection={connection} />
-      <main className="drawing">
+      <main className="drawing" aria-busy={editor === null}>
         <Excalidraw
-          excalidrawAPI={setEditor}
+          excalidrawAPI={open}
           initialData={() => firstView(session)}
           theme={theme}
           name="Whiteboard"

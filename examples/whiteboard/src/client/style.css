@@ -24,6 +24,9 @@
 body {
   overscroll-behavior: none;
 }
+body:has(.drawing[aria-busy='true']) > .opening {
+  display: grid;
+}
 .drawing {
   position: relative;
   height: calc(100dvh - var(--bar));

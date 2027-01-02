@@ -343,6 +343,14 @@ input:focus-visible {
     text-wrap: balance;
   }
 }
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+body:has(.room-bar, .room-error) > .opening {
+  display: none;
+}
 @media (max-width: 640px) {
   :root {
     --control: 44px;
@@ -398,7 +406,7 @@ input:focus-visible {
       transform: translateY(-6px);
     }
   }
-  #root > :not(.opening),
+  #root > *,
   .room-notice {
     animation: appear .2s ease-out;
   }

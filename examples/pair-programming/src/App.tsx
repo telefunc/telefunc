@@ -17,11 +17,6 @@ function App() {
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={loadAnimations} strict>
-        {!session && !refusal && (
-          <div className="opening">
-            <img src="/telefunc.svg" width="36" height="36" alt="Opening…" />
-          </div>
-        )}
         {!session && refusal && (
           <Unavailable message={refusal} start={openAnotherRoom} busy={isOpening} retry={reopen} />
         )}

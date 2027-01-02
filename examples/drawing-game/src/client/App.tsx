@@ -51,11 +51,7 @@ function Screen({ client, view }: { client: GameClient; view: View }) {
   }
   if (!state) {
     if (status === 'lost') return <Unavailable message="Can’t reach the game." start={newGame} retry={retry} />
-    return (
-      <div className="opening">
-        <img src="/telefunc.svg" width="36" height="36" alt="Opening…" />
-      </div>
-    )
+    return null
   }
   return (
     <>
