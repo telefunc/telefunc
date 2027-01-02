@@ -69,7 +69,7 @@ import { onOpenPlayer } from './Player.telefunc'
 
 const volume = await onOpenPlayer()
 volume.subscribe((value) => showVolume(value))
-slider.oninput = () => volume.next(slider.valueAsNumber) // On every page, and on your server
+slider.oninput = () => volume.next(slider.valueAsNumber) // Every page gets it
 ```
 
 For a page that only listens, return `volume.asObservable()`.

@@ -79,7 +79,9 @@ In the browser, share your cursor and draw everyone's:
 // Environment: client
 
 const { room, me } = await api.joinBoard(boardId)
-board.addEventListener('pointermove', (e) => me.updatePresence({ cursor: toBoardPosition(e) }))
+board.addEventListener('pointermove', (e) => {
+  me.updatePresence({ cursor: toBoardPosition(e) })
+})
 room.onPresence((people) => drawCursors(people))
 ```
 

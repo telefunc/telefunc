@@ -3,6 +3,7 @@ import { Checks } from '../../components/Checks/Checks'
 import { WidePicture } from '../why-telefunc/WithPicture'
 import { DatabaseTabs } from './DatabaseTabs'
 import DrizzleSetup from './DrizzleSetup.mdx'
+import DrizzleTransaction from './DrizzleTransaction.mdx'
 import KyselySetup from './KyselySetup.mdx'
 import PrismaSetup from './PrismaSetup.mdx'
 import { updates } from './updates'
@@ -122,7 +123,7 @@ await Todo.orderBy((todo) => todo.id.desc()).limit(20).all().live()
 await Todo.first({ id }).live()
 
 // A count
-await Todo.where({ isDone: false }).aggregate((todo) => ({ total: todo.count() })).live()
+await Todo.where({ userId }).aggregate((todo) => ({ total: todo.count() })).live()
 
 // Each user with their to-dos
 await User.include('todos').all().live()
@@ -140,7 +141,7 @@ await db.select().from(todos).orderBy(desc(todos.id)).limit(20).live()
 await db.select().from(todos).where(eq(todos.id, id)).live()
 
 // A count
-await db.$count(todos, eq(todos.isDone, false)).live()
+await db.$count(todos, eq(todos.userId, userId)).live()
 
 // Each to-do with the name of its user
 await db
@@ -159,17 +160,19 @@ await db.select({ length }).from(todos).live()
 ```ts ts-only
 // Environment: server
 
+const all = db.selectFrom('todos').selectAll()
+
 // A list, sorted and limited
-await db.selectFrom('todos').selectAll().orderBy('id', 'desc').limit(20).execute().live()
+await all.orderBy('id', 'desc').limit(20).execute().live()
 
 // One row
-await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
+await all.where('id', '=', id).executeTakeFirst().live()
 
 // A count
 await db
   .selectFrom('todos')
   .select((eb) => eb.fn.countAll().as('total'))
-  .where('isDone', '=', false)
+  .where('userId', '=', userId)
   .executeTakeFirstOrThrow()
   .live()
 
@@ -182,7 +185,8 @@ await db
   .live()
 
 // Your own SQL
-await sql<{ length: number }>`select max(length(text)) as length from todos`.execute(db).live()
+const longest = sql<{ size: number }>`select max(length(text)) as size from todos`
+await longest.execute(db).live()
 ```
 :::
 
@@ -306,8 +310,8 @@ export async function onLoadProject(projectId: number) {
 export async function onLoadProject(projectId: number) {
   const user = getSignedInUser()
   if (!(await isMember(user, projectId))) throw Abort('left') // [!code highlight]
-  const shared = db.selectFrom('todos').selectAll().where('projectId', '=', projectId)
-  return await shared.execute().live()
+  const list = db.selectFrom('todos').selectAll().where('projectId', '=', projectId)
+  return await list.execute().live()
 }
 ```
 :::
@@ -317,7 +321,9 @@ export async function onLoadProject(projectId: number) {
 // Environment: client
 
 const todos = await onLoadProject(projectId)
-todos.onClose((err) => {
+render(todos.data)
+todos.onChange(() => render(todos.data))
+todos.onClose((err) => { // [!code highlight]
   if (err instanceof Abort) showBanner('You have left this project.')
 })
 ```
@@ -332,7 +338,8 @@ Pass what the user picks as an argument. Here, a search field:
 // Environment: server
 
 export async function onSearch(text: string) {
-  return await Todo.where((todo) => todo.text.like(`%${text}%`)).limit(20).all().live()
+  const found = Todo.where((todo) => todo.text.like(`%${text}%`))
+  return await found.limit(20).all().live()
 }
 ```
 :::
@@ -343,7 +350,8 @@ export async function onSearch(text: string) {
 // Environment: server
 
 export async function onSearch(text: string) {
-  return await db.select().from(todos).where(like(todos.text, `%${text}%`)).limit(20).live()
+  const isFound = like(todos.text, `%${text}%`)
+  return await db.select().from(todos).where(isFound).limit(20).live()
 }
 ```
 :::
@@ -354,8 +362,8 @@ export async function onSearch(text: string) {
 // Environment: server
 
 export async function onSearch(text: string) {
-  const found = db.selectFrom('todos').selectAll().where('text', 'like', `%${text}%`)
-  return await found.limit(20).execute().live()
+  const found = db.selectFrom('todos').where('text', 'like', `%${text}%`)
+  return await found.selectAll().limit(20).execute().live()
 }
 ```
 :::
@@ -382,13 +390,15 @@ Return several live queries as one with `derived()`. The page updates when eithe
 // Environment: server
 
 import { derived } from '@telefunc/live'
+import { getSignedInUser } from './getSignedInUser'
 import { Todo } from './prisma/db'
 
 export async function onLoadSidebar() {
-  const open = Todo.where({ isDone: false })
+  const user = getSignedInUser()
+  const mine = Todo.where({ userId: user.id })
   const [items, count] = await Promise.all([
-    open.limit(5).all().live(),
-    open.aggregate((todo) => ({ total: todo.count() })).live(),
+    mine.limit(5).all().live(),
+    mine.aggregate((todo) => ({ total: todo.count() })).live(),
   ])
   return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
 }
@@ -403,13 +413,15 @@ export async function onLoadSidebar() {
 import { derived } from '@telefunc/live'
 import { eq } from 'drizzle-orm'
 import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
 import { todos } from './schema'
 
 export async function onLoadSidebar() {
-  const isOpen = eq(todos.isDone, false)
+  const user = getSignedInUser()
+  const isMine = eq(todos.userId, user.id)
   const [items, count] = await Promise.all([
-    db.select().from(todos).where(isOpen).limit(5).live(),
-    db.$count(todos, isOpen).live(),
+    db.select().from(todos).where(isMine).limit(5).live(),
+    db.$count(todos, isMine).live(),
   ])
   return derived(() => ({ items: items.data, total: count.data })) // [!code highlight]
 }
@@ -423,12 +435,14 @@ export async function onLoadSidebar() {
 
 import { derived } from '@telefunc/live'
 import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onLoadSidebar() {
-  const open = db.selectFrom('todos').where('isDone', '=', false)
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').where('userId', '=', user.id)
   const [items, count] = await Promise.all([
-    open.selectAll().limit(5).execute().live(),
-    open
+    mine.selectAll().limit(5).execute().live(),
+    mine
       .select((eb) => eb.fn.countAll().as('total'))
       .executeTakeFirstOrThrow()
       .live(),
@@ -449,21 +463,13 @@ Every write through your wrapped database updates the pages: from a telefunction
 
 await db.transaction(async (tx) => {
   await tx.orm.public.Order.create({ productId, userId })
-  await tx.orm.public.Product.where({ id: productId }).updateAll({ isSold: true })
+  await tx.orm.public.Product.where({ id: productId }).updateAll({ status: 'sold' })
 })
 ```
 :::
 
 :::Choice{#Drizzle}
-```ts ts-only
-// orders.ts
-// Environment: server
-
-await db.transaction(async (tx) => {
-  await tx.insert(orders).values({ productId, userId })
-  await tx.update(products).set({ isSold: true }).where(eq(products.id, productId))
-})
-```
+<DrizzleTransaction />
 :::
 
 :::Choice{#Kysely}
@@ -473,7 +479,11 @@ await db.transaction(async (tx) => {
 
 await db.transaction().execute(async (tx) => {
   await tx.insertInto('orders').values({ productId, userId }).execute()
-  await tx.updateTable('products').set({ isSold: true }).where('id', '=', productId).execute()
+  await tx
+    .updateTable('products')
+    .set({ status: 'sold' })
+    .where('id', '=', productId)
+    .execute()
 })
 ```
 :::

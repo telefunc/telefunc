@@ -25,7 +25,10 @@ openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
   const identity = await identityOf(visitorKey)
   const meta = newMember(room.getParticipants().map((p) => p.meta), name)
   const me = await room.join({ identity, unique: 'replace', meta })
-  const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
+  const [doc, progress] = await Promise.all([
+    openDoc(room, 'code'),
+    openDoc(room, 'progress'),
+  ])
   Doc.allow(doc, { edit: true }) // [!code highlight]
 
   return {

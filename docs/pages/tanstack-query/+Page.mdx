@@ -22,7 +22,7 @@ The examples are for React. With Vue, Solid, Svelte or Angular, take the same op
 
 ## Keep it up to date{#live}
 
-When `onLoad()` returns a <Link href="/live">live query</Link>, pass it to `watch()`. The list updates on every page, and you don't invalidate anything:
+When `onLoad()` returns a <Link href="/live">live query</Link>, pass it to `watch()`. The list then updates by itself, on every page that shows it:
 
 ```ts
 // TodoList.tsx
@@ -72,26 +72,28 @@ const { data, fetchNextPage } = useInfiniteQuery({
 
 ## Show a change at once{#optimistic}
 
-Show the new to-do before your server has it, and take it back if the call fails:
+Show the new to-do before your server has it. Once the call ends, the list loads again, with the saved to-do:
 
 ```ts
 // TodoList.tsx
 // Environment: client
 
+const queryClient = useQueryClient()
 const queryKey = ['todos']
 const { mutate: addTodo } = useMutation({
   mutationFn: (text: string) => onNewTodo(text),
   onMutate: async (text) => {
     await queryClient.cancelQueries({ queryKey })
-    const before = queryClient.getQueryData<Todo[]>(queryKey)
-    queryClient.setQueryData<Todo[]>(queryKey, (todos = []) => [...todos, { id: 0, text }])
-    return { before }
+    queryClient.setQueryData<Todo[]>(queryKey, (todos = []) => [
+      ...todos,
+      { id: 0, text },
+    ])
   },
-  onError: (_err, _text, context) => queryClient.setQueryData(queryKey, context?.before),
+  onSettled: () => queryClient.invalidateQueries({ queryKey }),
 })
 ```
 
-The live query then brings the to-do with its ID.
+If the call fails, the list is as it was before.
 
 ## Render it on the server{#ssr}
 

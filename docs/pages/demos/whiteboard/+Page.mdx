@@ -87,7 +87,9 @@ Let Excalidraw draw everyone's cursors:
 // src/client/Editor.tsx
 // Environment: client
 
-room.onPresence((people) => editor.updateScene({ collaborators: cursorsOf(people) }))
+room.onPresence((people) => {
+  editor.updateScene({ collaborators: cursorsOf(people) })
+})
 
 <Excalidraw onPointerUpdate={({ pointer }) => me.updatePresence({ pointer })} />
 ```

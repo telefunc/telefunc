@@ -153,7 +153,8 @@ import { Abort, Broadcast, getContext } from 'telefunc'
 export async function onOpenDoc(docId: string) {
   const user = getSignedInUser()
   const { abort, onClose } = getContext()
-  const unsubscribe = Broadcast.subscribe(`access:${docId}:${user.id}`, () => abort()) // [!code highlight]
+  const access = `access:${docId}:${user.id}`
+  const unsubscribe = Broadcast.subscribe(access, () => abort()) // [!code highlight]
   onClose(unsubscribe)
   await unsubscribe.opened // Before the check, so that no change is missed
   if (!(await canOpen(user, docId))) throw Abort()

@@ -1,0 +1,41 @@
+:::Choice{#Postgres}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.transaction(async (tx) => {
+  await tx.insert(orders).values({ productId, userId })
+  await tx
+    .update(products)
+    .set({ status: 'sold' })
+    .where(eq(products.id, productId))
+})
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+db.transaction((tx) => {
+  tx.insert(orders).values({ productId, userId }).run()
+  tx.update(products)
+    .set({ status: 'sold' })
+    .where(eq(products.id, productId))
+    .run()
+})
+```
+:::
+
+:::Choice{id="Cloudflare D1"}
+```ts ts-only
+// orders.ts
+// Environment: server
+
+await db.batch([
+  db.insert(orders).values({ productId, userId }),
+  db.update(products).set({ status: 'sold' }).where(eq(products.id, productId)),
+])
+```
+:::

@@ -25,10 +25,13 @@ A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a
 export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
   const room: GameRoom = await Room.getOrCreate(gameId)
   const host = await Room.host(room, Game.run) // [!code highlight]
-  const isArtist = (id: string | null) => host.meta.phase === 'drawing' && host.meta.artist === id
+  const isArtist = (id: string | null) =>
+    host.meta.phase === 'drawing' && host.meta.artist === id
   Room.allow(room, {
-    publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success,
-    presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
+    publish: (from, message) =>
+      isArtist(from.identity) && Drawing.safeParse(message).success,
+    presence: (from, pen) =>
+      isArtist(from.identity) && PenPosition.safeParse(pen).success,
     send: (from, to) => to.id === host.id,
   })
   const me = await room.join({ identity: await playerId(visitorKey) })
@@ -59,8 +62,10 @@ class Game {
   }
 
   private async draw(artist: Player, word: string) {
-    await Room.send(this.room.id, { identity: artist.id }, { turn: this.state.turn, word })
-    await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint: hide(word, 0) })
+    const { turn } = this.state
+    await Room.send(this.room.id, { identity: artist.id }, { turn, word })
+    const hint = hide(word, 0)
+    await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint })
   }
 }
 ```

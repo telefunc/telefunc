@@ -40,9 +40,11 @@ import type { OrdersService } from './orders.service.js'
 export function createTelefunctions(orders: OrdersService) {
   return {
     onLoadOrders: async () => orders.list(getSignedInUser().id),
-    onNewOrder: shield(shield.type.string, shield.type.number, async (sku, quantity) => {
-      return orders.create(getSignedInUser().id, sku, quantity)
-    }),
+    onNewOrder: shield(
+      shield.type.string,
+      shield.type.number,
+      async (sku, quantity) => orders.create(getSignedInUser().id, sku, quantity),
+    ),
   }
 }
 

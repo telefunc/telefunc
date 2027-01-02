@@ -20,7 +20,10 @@ type Live<T> = {
   onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   onDisconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   onReconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
-  onClose(callback: (err: Error | null) => void, opts?: { signal?: AbortSignal }): () => void
+  onClose(
+    callback: (err: Error | null) => void,
+    opts?: { signal?: AbortSignal },
+  ): () => void
   close(): Promise<Error | null>
 }
 ```
