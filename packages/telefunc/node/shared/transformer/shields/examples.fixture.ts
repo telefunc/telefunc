@@ -52,10 +52,18 @@ export function onCall<K extends keyof User, T extends User>(key: K, value: User
     accepted: ["'name', 'a', 'name', { id: 1, name: 'a' }"],
     refused: [
       "'other', 1, 'id', { id: 1, name: 'a' }",
+      "'id', 'a', 'id', { id: 1, name: 'a' }",
       "'id', {}, 'id', { id: 1, name: 'a' }",
       "'id', 1, 'other', { id: 1, name: 'a' }",
       "'id', 1, 'id', { id: 1 }",
     ],
+  },
+  {
+    name: 'a value or null for a key of combined types',
+    code: `type User = { id: number } & ({ name: string } | { name: string; nick: string })
+export function onCall<K extends keyof User>(key: K, value: User[K] | null) {}`,
+    accepted: ["'id', 1", "'id', null", "'name', 'a'"],
+    refused: ["'id', 'a'", "'name', 1"],
   },
   {
     name: 'types that extend Map and Set',

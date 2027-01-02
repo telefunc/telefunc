@@ -2,7 +2,7 @@ export { FunctionReader }
 
 import { TypeFlags, type Signature, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
-import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
+import type { Argument, Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { inside, type At, type FoundTypes } from './FoundTypes.js'
 import { getConstraint } from './getConstraint.js'
 import type { ListReader } from './ListReader.js'
@@ -50,19 +50,76 @@ class FunctionReader {
     return this.readLists(restType, at, first)
   }
 
-  private async readFirst(parameters: readonly Symbol[], at: At): Promise<Ref[]> {
+  private async readFirst(parameters: readonly Symbol[], at: At): Promise<Argument[]> {
     if (parameters.length === 0) return []
-    const types = await this.program.checker.getTypeOfSymbol(parameters)
+    const { checker, declarations } = this.program
+    const [types, defaults] = await Promise.all([
+      checker.getTypeOfSymbol(parameters),
+      Promise.all(parameters.map((parameter) => declarations.hasDefault(parameter))),
+    ])
+    const keys = types.map((type, i) => {
+      if (type.isTypeParameter() && defaults[i] === false) return type.id
+    })
+    const hasKey = keys.some((key) => key !== undefined)
     const refs = types.map(async (type, i) => {
-      const ref = await this.found.add(type, inside(at, String(i)))
-      if (!(await this.program.declarations.hasDefault(getAt(parameters, i)))) return ref
-      return this.found.addUnion([ref, 'undefined'], at)
+      const argument = inside(at, String(i))
+      const optional = getAt(defaults, i)
+      if (hasKey) {
+        const indexed = await this.readIndexed(type, keys.slice(0, i), argument, optional)
+        if (indexed) return indexed
+      }
+      const ref = await this.found.add(type, argument)
+      if (optional) return this.found.addUnion([ref, 'undefined'], at)
+      return ref
     })
     return Promise.all(refs)
   }
 
+  /** `User[K]`, or `User[K] | null`, with a separate argument of type `K`. */
+  private async readIndexed(type: Type, keys: (number | undefined)[], at: At, optional: boolean) {
+    let members: readonly Type[] = [type]
+    if (type.isUnionType()) members = await type.getTypes()
+    const dependent = members.filter((member) => member.isIndexedAccessType() || member.isSubstitutionType())
+    if (dependent.length !== 1) return
+    let indexed: Type = getAt(dependent, 0)
+    const others = members.filter((member) => member !== indexed)
+    if (indexed.isSubstitutionType()) indexed = await indexed.getBaseType()
+    if (!indexed.isIndexedAccessType()) return
+    let index = await indexed.getIndexType()
+    if (index.isSubstitutionType()) index = await index.getBaseType()
+    if (!index.isTypeParameter()) return
+    const key = keys.indexOf(index.id)
+    if (key < 0 || key !== keys.lastIndexOf(index.id)) return
+    const constraint = await index.getConstraint()
+    if (!constraint?.isUnionType()) return
+    const names = new Set<string>()
+    for (const member of await constraint.getTypes()) {
+      // A page can't send a symbol, such as the key of a brand.
+      if (member.flags & TypeFlags.ESSymbolLike) continue
+      if (!member.isStringLiteralType() && !member.isNumberLiteralType()) return
+      names.add(String(member.value))
+    }
+    const object = await indexed.getObjectType()
+    if (object.isTypeParameter()) return
+    const { checker } = this.program
+    const properties = await checker.getPropertiesOfType(object)
+    const fields = properties.filter((property) => names.has(property.name))
+    if (fields.length !== names.size) return
+    this.found.addFiles(fields)
+    const [types, otherRefs] = await Promise.all([
+      checker.getTypeOfSymbol(fields),
+      Promise.all(others.map((other) => this.found.add(other, at))),
+    ])
+    if (optional) otherRefs.push('undefined')
+    const refs = fields.map(async ({ name }, i): Promise<[string, Ref]> => {
+      const ref = await this.found.add(getAt(types, i), at)
+      return [name, this.found.addUnion([ref, ...otherRefs], at)]
+    })
+    return { key, fields: Object.fromEntries(await Promise.all(refs)) }
+  }
+
   /** The lists that start with `first` and go on as `type`: several for `...args: [string] | [number, number]`. */
-  private async readLists(type: Type, at: At, first: Ref[]): Promise<Ref[]> {
+  private async readLists(type: Type, at: At, first: Argument[]): Promise<Ref[]> {
     const list = await getConstraint(type, this.program)
     if (typeof list === 'string') return [this.found.giveUp(type, at, list)]
     // `(...args: never)` can't be called.
