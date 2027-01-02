@@ -94,6 +94,8 @@ class FunctionReader {
     if (!constraint?.isUnionType()) return
     const names = new Set<string>()
     for (const member of await constraint.getTypes()) {
+      // A page can't send a symbol, such as the key of a brand.
+      if (member.flags & TypeFlags.ESSymbolLike) continue
       if (!member.isStringLiteralType() && !member.isNumberLiteralType()) return
       names.add(String(member.value))
     }
