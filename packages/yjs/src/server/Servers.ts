@@ -185,9 +185,14 @@ class Servers implements PartOwner {
     }
     const { confirmed } = this
     if (confirmed === null || (this.hasEnded && this.made > confirmed.made)) return false
-    if (await this.opened.requestSave(confirmed.claim)) return true
-    this.confirmed = null
-    return false
+    let isSaved = false
+    try {
+      isSaved = await this.opened.requestSave(confirmed.claim)
+      return isSaved
+    } finally {
+      // The host that got our edits may be gone at the next try.
+      if (!isSaved) this.confirmed = null
+    }
   }
 
   /** Closes the doc on every server. */
