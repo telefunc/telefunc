@@ -89,7 +89,7 @@ function create<
   id: string,
   ...args: OptionsArgument<RoomOptions<M> & { schema?: RoomSchema<P, Pub, Pres> }>
 ): Promise<Room<M, P, Pub, Pres>>
-async function create(this: CheckedByTypes, id: string, options?: RoomOptions): Promise<Room> {
+async function create(this: CheckedByTypes | undefined, id: string, options?: RoomOptions): Promise<Room> {
   const normalized = normalizeRoomOptions(options, this?.[CHECKED_BY_TYPES])
   return await withStatics((statics) => statics.create(id, normalized))
 }
@@ -100,7 +100,7 @@ function get<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
 >(id: string, options?: RoomGetOptions & { schema?: RoomSchema<P, Pub, Pres> }): Promise<Room<M, P, Pub, Pres> | null>
-async function get(this: CheckedByTypes, id: string, options?: RoomGetOptions): Promise<Room | null> {
+async function get(this: CheckedByTypes | undefined, id: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail', 'schema'], 'Room.get()')
   const tail = options?.tail === true
   const schema = ownSchema(options?.schema)
@@ -117,7 +117,7 @@ function getOrCreate<
   id: string,
   ...args: OptionsArgument<GetOrCreateOptions<M> & { schema?: RoomSchema<P, Pub, Pres> }>
 ): Promise<Room<M, P, Pub, Pres>>
-async function getOrCreate(this: CheckedByTypes, id: string, options?: GetOrCreateOptions): Promise<Room> {
+async function getOrCreate(this: CheckedByTypes | undefined, id: string, options?: GetOrCreateOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
   const normalized = normalizeRoomOptions(roomOptions, this?.[CHECKED_BY_TYPES])
   return await withStatics((statics) => statics.getOrCreate(id, normalized, tail === true))
@@ -135,7 +135,7 @@ function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres e
   room: Room<any, P, Pub, Pres> | string,
   ...args: OptionsArgument<JoinOptions<P>>
 ): Promise<LocalParticipant<P, Pub, Pres>>
-async function join(this: CheckedByTypes, room: RoomOrId, options?: JoinOptions | UniqueJoinOptions) {
+async function join(this: CheckedByTypes | undefined, room: RoomOrId, options?: JoinOptions | UniqueJoinOptions) {
   const normalized = normalizeJoinOptions(options)
   const types = this?.[CHECKED_BY_TYPES]
   return await withStatics((statics) => statics.join(room, normalized, types))
@@ -258,7 +258,9 @@ function ownSchema(schema?: RoomSchema): RoomSchema | undefined {
   assertUsage(isRecord(schema), 'Room options.schema should be an object')
   assertKnownOptions(schema, ['message', 'presence', 'meta'], 'Room schema')
   const owned = { ...schema }
-  for (const [name, field] of Object.entries(owned)) assertSchema(field, `Room schema.${name}`)
+  for (const [name, field] of Object.entries(owned)) {
+    if (field !== undefined) assertSchema(field, `Room schema.${name}`)
+  }
   return owned
 }
 
