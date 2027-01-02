@@ -74,7 +74,7 @@ On your server, a room stays current while you listen to it or have joined it.
 | `selfDelivery` | `true` | Whether `room.subscribe()` gets your own messages. |
 | `identity` | `null` | The user's ID. Only on your server. |
 | `unique` | | With an `identity` that's in the room already, `'reject'` returns `null` and `'replace'` removes the other. Only on your server. |
-| `hidden` | `false` | Leaves you out of the list, and without a presence. Only on your server. |
+| `hidden` | `false` | Leaves you out of the lists and the count, without a presence, and doesn't keep the room open. Only on your server. |
 
 ### `info`
 
@@ -123,7 +123,7 @@ Properties: `id`, `meta`, `identity`, `presence`, `selfDelivery`, `isConnected`,
 
 ## Participants
 
-A person in the room, from `room.getParticipants()`, `snapshot()` or `onJoin()`. You're one of them too:
+A person in the room, from `room.getParticipants()`, `snapshot()` or `onJoin()`. Once you join, you're one of them too:
 
 | Method | Description |
 |---|---|
