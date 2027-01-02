@@ -5,6 +5,7 @@ import type { Mutation, Query, QueryCacheNotifyEvent, QueryClient } from '@tanst
 import { NetworkError } from 'telefunc/client'
 import type { Live } from '../../live/live.js'
 import { REFETCH_WINDOW, retryDelayAfter } from '../../live/refetcher.js'
+import { usageError } from '../../util/assert.js'
 import { addsPage, isRejected, isSetByApp, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
 
 /** The `Live` of each page: holding one keeps the server listening to its rows. */
@@ -80,6 +81,10 @@ class WatchedQuery {
     }
     const { lives } = this.candidate
     const before = lives.get(page)
+    if (before && before !== live && page === ONLY_PAGE) {
+      void live.close()
+      throw usageError('Call `watch()` once in a `queryFn`: give each live query a `queryKey` of its own.')
+    }
     lives.set(page, live)
     if (before && before !== live) void before.close()
   }

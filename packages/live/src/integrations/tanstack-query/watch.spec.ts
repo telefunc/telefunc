@@ -303,6 +303,14 @@ describe('watch()', () => {
     stop()
   })
 
+  it('refuses two watch() calls in one queryFn, and closes what they returned', async () => {
+    client = new QueryClient()
+    const { call, values } = telefunction()
+    const queryFn = async (context: QueryFunctionContext) => [await watch(call)(context), await watch(call)(context)]
+    await expect(client.fetchQuery({ queryKey: ['todos'], queryFn })).rejects.toThrow()
+    await vi.waitFor(() => expect(values.map((value) => value.isClosed)).toEqual([true, true]))
+  })
+
   it('takes the watch() of a re-render as the queryFn while a persister restores the fetch of the one before', async () => {
     client = new QueryClient()
     const { call, values } = telefunction()
