@@ -25,12 +25,12 @@ await onNewTodo(42)
 <Checks>
 
 - It works for all your types, such as `{ title: string; tags?: string[] }`, and leaves out what they don't declare.
-- It also checks what the page sends to <Link href="/stream#callback">callbacks</Link>, <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+- It also checks what the page sends to <Link href="/stream#returned-functions">functions you return</Link>, <Link href="/channel#typescript">channels</Link> and <Link href="/room#schema">rooms</Link>.
 - It also checks the calls that your server makes itself.
 
 </Checks>
 
-Only a value of type `any` goes unchecked.
+Only a value of type `any` goes unchecked. In JavaScript, or without the plugin, use <Link href="#shield">`shield()`</Link>.
 
 ## Your own rules
 

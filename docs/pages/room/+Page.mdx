@@ -1,6 +1,6 @@
 import { Link, RepoLink, Warning } from '@gemstack/docpress'
 
-Show who's on a page, and let people chat or see each other's cursors, as in the <Link href="/demos/kanban">Kanban board</Link>.
+Let people chat, see who's here and follow <Link href="/demos/kanban#the-people">each other's cursors</Link>.
 
 ## 1. Install it{#install}
 
@@ -131,7 +131,7 @@ room.subscribe((message) => render(messages.set(message.id, message)))
 sendButton.onclick = () => onSendMessage('general', input.value)
 ```
 
-## Decide what people can do
+## Decide what people can do{#control-who-can-join-and-post}
 
 A page can do only what `Room.allow()` says. Allow an action with `true`, or check each one:
 
@@ -200,7 +200,7 @@ const me = await room.join({
 })
 ```
 
-### Without signing in{#control-who-can-join-and-post}
+### Without signing in
 
 Allow `join`, and let visitors choose a name on the page:
 
@@ -360,7 +360,7 @@ const room = await Room.getOrCreate(roomId, {
 
 ## Several servers{#run-on-multiple-servers}
 
-Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. <Link href="/stream/cloudflare">Cloudflare Workers</Link> need neither.
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. Cloudflare Workers need neither.
 
 ## Voice and video{#frames}
 
@@ -383,4 +383,4 @@ room.subscribeBinary((frame, { from, meta }) => {
 
 Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. If decoding needs every frame since the keyframe, number the frames in `meta` and wait for the next keyframe after a gap. `me.demand` tells you whether someone is watching the track.
 
-Next, run the rules of a <Link href="/room-host">game or a bot</Link> on your server. See also <Link href="/room-methods">all methods of a room</Link> and <RepoLink path="/examples/room" />.
+See also <Link href="/room-methods">all methods of a room</Link> and <RepoLink path="/examples/room" />.

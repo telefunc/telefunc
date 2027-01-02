@@ -1,35 +1,21 @@
 import { Link } from '@gemstack/docpress'
 
-Tell the pages that are open right now that something happened, such as a sale that just started or an export that's ready. Whoever isn't there misses it. For what people should see later too, save a row and return a <Link href="/live">live query</Link>.
+A broadcast reaches the tabs and devices that a user has open right now. What they should see later too belongs in your database, as a <Link href="/live">live query</Link>.
 
-## Send it from your server{#broadcast}
+## Tell a user's open tabs{#broadcast}
 
-From anywhere, such as a background job:
-
-```ts
-// Export.ts
-// Environment: server
-
-import { Broadcast } from 'telefunc'
-
-await Broadcast.publish(`notices:${userId}`, 'Your export is ready.')
-```
-
-## Show it on the page{#notifications}
-
-Take a function of the page, and call it for each message on the key:
+Return a `BroadcastChannel` with the user's ID in its key:
 
 ```ts ts-only
 // Notices.telefunc.ts
 // Environment: server
 
-import { Broadcast, getContext } from 'telefunc'
+import { BroadcastChannel } from 'telefunc'
 import { getSignedInUser } from './getSignedInUser'
 
-export async function onListen(onNotice: (text: string) => void) {
+export async function onListen() {
   const user = getSignedInUser()
-  const unsubscribe = Broadcast.subscribe(`notices:${user.id}`, onNotice)
-  getContext().onClose(unsubscribe)
+  return new BroadcastChannel<string>({ key: `notices:${user.id}` }) // [!code highlight]
 }
 ```
 
@@ -40,15 +26,25 @@ export async function onListen(onNotice: (text: string) => void) {
 import { close } from 'telefunc/client'
 import { onListen } from './Notices.telefunc'
 
-const listening = onListen((text) => showToast(text))
-onUnmount(() => close(listening))
+const notices = await onListen()
+notices.subscribe((text) => showToast(text))
+onUnmount(() => close(notices))
 ```
 
-It reaches every tab and device of this user that has the page open. For news that everyone may see, use a key without the user, such as `'notices'`.
+Then send from anywhere on your server, such as a background job:
+
+```ts
+// Export.ts
+// Environment: server
+
+import { Broadcast } from 'telefunc'
+
+await Broadcast.publish(`notices:${userId}`, 'Your export is ready.') // [!code highlight]
+```
 
 ## Keep a user's tabs in step{#sync}
 
-Return a `BroadcastChannel`, and pages can send to each other. Here, a dark tab makes the others dark too:
+A page can send too. Here, a dark tab makes the others dark:
 
 ```ts ts-only
 // Theme.telefunc.ts
@@ -61,7 +57,7 @@ type Theme = 'light' | 'dark'
 
 export async function onSyncTheme() {
   const user = getSignedInUser()
-  return new BroadcastChannel<Theme>({ key: `theme:${user.id}` }) // [!code highlight]
+  return new BroadcastChannel<Theme>({ key: `theme:${user.id}` })
 }
 ```
 
@@ -73,29 +69,57 @@ import { onSyncTheme } from './Theme.telefunc'
 
 const sync = await onSyncTheme()
 sync.subscribe((theme) => applyTheme(theme))
-themeButton.onclick = () => sync.publish('dark')
+themeButton.onclick = () => sync.publish('dark') // [!code highlight]
 ```
 
-> Every page that gets the channel can send on its key. For messages between several people, use a <Link href="/room">room</Link>, where you decide who may write.
+> Every page that gets the channel can send on its key. Between several people, or for what only your server may send, use a <Link href="/room#send-from-the-server">room</Link>.
 
 ## Send only the newest{#lossy-broadcast}
 
-With `lossy: true`, a page that falls behind skips to the newest message. Give each stock a key of its own, so that one price never replaces another stock's:
+With `lossy: true`, a page that falls behind skips to the newest message. Here, a user's other devices follow along in a podcast:
 
 ```ts
-// Prices.ts
+// Player.ts
+// Environment: client
+
+const position = await onSyncPosition() // Returns a BroadcastChannel
+player.onTimeUpdate((seconds) => position.publish(seconds, { lossy: true }))
+```
+
+## When the connection is lost{#reconnect}
+
+The channel reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> or a server restart, it closes with a `NetworkError`. Call your telefunction again:
+
+```ts
+// Notices.ts
+// Environment: client
+
+import { NetworkError } from 'telefunc/client'
+
+notices.onClose((err) => {
+  if (err instanceof NetworkError) listenAgain()
+})
+```
+
+## Tell your other servers{#servers}
+
+Your servers can listen too, for example to clear what they keep in memory:
+
+```ts
+// settings.ts
 // Environment: server
 
 import { Broadcast } from 'telefunc'
 
-async function publishPrice(symbol: string, price: number) {
-  await Broadcast.publish(`price:${symbol}`, price, { lossy: true })
+Broadcast.subscribe('settings-changed', () => cache.clear())
+
+export async function saveSettings(settings: Settings) {
+  await db.settings.update(settings)
+  await Broadcast.publish('settings-changed', null)
 }
 ```
 
-## Several servers
-
-With <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> and a store, a message reaches the pages on all your servers. Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. <Link href="/stream/cloudflare#rooms-and-broadcasts">Cloudflare Workers</Link> need neither.
+Set up <Link href="/stream/scale">sticky sessions and a shared store</Link>, such as Postgres or Redis. Cloudflare Workers need neither.
 
 ## See also
 

@@ -23,7 +23,13 @@ const features = [
     text: 'Let several people edit the same text at once.',
     href: '/yjs',
   },
-  { Scene: Streams, seconds: duration, name: 'Streams', text: 'Show an AI answer as it’s written.', href: '/stream' },
+  {
+    Scene: Streams,
+    seconds: duration,
+    name: 'Streams',
+    text: 'Show an AI answer as it’s written.',
+    href: '/stream#async-generator',
+  },
   {
     Scene: Channels,
     seconds: voiceDuration,

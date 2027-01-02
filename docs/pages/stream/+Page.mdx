@@ -12,8 +12,9 @@ Return something that stays alive, and your page gets the updates:
 | A game or a bot that runs on your server | <Link href="/room-host">`Room.host()`</Link> |
 | A line in both directions, such as a voice call with an AI | <Link href="/channel">A `Channel`</Link> |
 | A slow part of a page, such as a report | <Link href="#multiple-promise">A promise</Link> |
+| A notice in a user's open tabs, such as "Your export is ready" | <Link href="/broadcast">A `BroadcastChannel`</Link> |
 
-For the progress of a job, or a <Link href="/broadcast">notice on all open pages</Link>, take a <Link href="#callback">function of the page</Link> as an argument.
+To show the progress of a job, take a <Link href="#callback">function of the page</Link> as an argument.
 
 ## `async function*`{#async-generator}
 
@@ -172,7 +173,7 @@ Stop it when your component goes away, as with `answer.return(undefined)` above.
 
 ## Errors{#error-handling}
 
-`throw Abort(value)` and other errors work as in <Link href="/error-handling">any call</Link>. If the connection drops, the loop throws a `NetworkError`:
+<Link href="/Abort#close-everything">`throw Abort(value)`</Link> and other errors work as in any call. If the connection drops, the loop throws a `NetworkError`:
 
 ```ts
 // AiChat.ts

@@ -338,4 +338,25 @@ onAbort((err) => {
 })
 ```
 
+### The login page{#login}
+
+Your auth library signs people in and out, and sets the cookie. Then load the page again, so that everything opens for the new user:
+
+```ts
+// Login.ts
+// Environment: client
+
+import { authClient } from './better-auth-client'
+
+loginButton.onclick = async () => {
+  const { error } = await authClient.signIn.email({ email, password })
+  if (error) showError(error.message)
+  else window.location.href = '/'
+}
+logoutButton.onclick = async () => {
+  await authClient.signOut()
+  window.location.href = '/login'
+}
+```
+
 Next, <Link href="/permissions">let people change only their own to-dos</Link>.

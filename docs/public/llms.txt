@@ -14,11 +14,11 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 ## Live data and collaboration
 
 - /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
-- /room — chat, who is online, cursors, Room.allow() with Zod, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
+- /room — chat, public chat, who is online, cursors, Room.allow() with Zod, signed-in users, private messages, chat history, remove and ban, reconnect, timeouts, camera frames
 - /room-host — multiplayer game loop, bots, Room.host(), failover
 - /yjs — collaborative editing, TipTap, carets, doc.awareness(), Doc.open(), persistence, edit permissions
 - /channel — two-way messages between one page and the server, acknowledgements, bytes, connection status
-- /broadcast — pub/sub, public chat, notify a user in all tabs, publish from a background job
+- /broadcast — pub/sub, notify a user in all open tabs, keep tabs in sync, publish from a background job, clear a cache on all servers
 - /delivery — order, offline pages, server restarts, duplicates, lossy messages, late joiners
 
 ## Streaming and files
@@ -26,19 +26,19 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /stream — AI tokens, async generators, import progress callbacks, returned functions, promises, ReadableStream
 - /transport — proxy or CDN buffering an AI answer, sse-inline, SSE, WebSocket, allowedOrigins
 - /file-upload — File, Blob, large uploads, multiple files, progress bar
-- /file-download — save a streamed CSV export to disk, PDF, S3, progress, cancel, several files
+- /file-download — invoice PDF, streamed video from S3, save to disk, progress, cancel, several files
 
 ## Setup
 
 - /start — install, .telefunc.ts, Vite (React, Vue, Svelte), Vike, Next.js, Nuxt, Solid, TanStack Start, SvelteKit, Astro, React Router, Angular, Analog
-- /start/object — no plugin, separate backend, functions in one object, Node.js, Express, Bun, Deno, Cloudflare
+- /start/object — no plugin, separate backend, functions in one object, Node.js with Hono
 - /nestjs — NestJS services, providers, Vite proxy, CORS
 - /react-native — Expo, mobile client, Hono server
 - /migration — migrate from Telefunc 0.4 to 0.5, renamed and removed APIs
 - /trpc — migrate tRPC routers, protected procedures, subscriptions
 - /rxjs — Observable, Subject, Angular signals
 - /ssr — server-side rendering, initial data, live queries, prerendering
-- /database — Prisma with Postgres, Drizzle or Kysely with SQLite
+- /database — read and write with Prisma, Drizzle or Kysely
 
 ## Users, inputs and errors
 
@@ -61,7 +61,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 
 ## Calls and connections
 
-- /Telefunc — new Telefunc(), server middleware, runtime imports, telefunc.serve(), WebSocket setup, Cloudflare scale and jurisdiction
+- /Telefunc — new Telefunc(), server middleware, Express, Bun, Deno, runtime imports, telefunc.serve(), WebSocket setup, Cloudflare scale and jurisdiction
 - /serve — manual HTTP adapter, Request, req, response headers and streams
 - /createClient — typed client, server-to-server calls, Worker service bindings
 - /getContext — request context, TypeScript types, server-side close() and abort()
