@@ -27,7 +27,7 @@ import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
-import type { CheckedByTypes, TELEFUNC_SHIELDS, ValueShield } from 'telefunc/__internal'
+import type { CheckedByTypes, SchemaOptions, SchemaValue, TELEFUNC_SHIELDS, ValueShield } from 'telefunc/__internal'
 import { checkMessage, ownSchema, CHECKED_BY_TYPES, isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
@@ -85,10 +85,11 @@ function create<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
+  S extends RoomSchema = {},
 >(
   id: string,
-  ...args: OptionsArgument<RoomOptions<M> & { schema?: RoomSchema<P, Pub, Pres> }>
-): Promise<Room<M, P, Pub, Pres>>
+  ...args: OptionsArgument<RoomOptions<M> & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> }>
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>>>
 async function create(this: CheckedByTypes | undefined, id: string, options?: RoomOptions): Promise<Room> {
   const normalized = normalizeRoomOptions(options, this?.[CHECKED_BY_TYPES])
   return await withStatics((statics) => statics.create(id, normalized))
@@ -99,7 +100,11 @@ function get<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomGetOptions & { schema?: RoomSchema<P, Pub, Pres> }): Promise<Room<M, P, Pub, Pres> | null>
+  S extends RoomSchema = {},
+>(
+  id: string,
+  options?: RoomGetOptions & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> },
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>> | null>
 async function get(this: CheckedByTypes | undefined, id: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail', 'schema'], 'Room.get()')
   const tail = options?.tail === true
@@ -113,10 +118,11 @@ function getOrCreate<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
+  S extends RoomSchema = {},
 >(
   id: string,
-  ...args: OptionsArgument<GetOrCreateOptions<M> & { schema?: RoomSchema<P, Pub, Pres> }>
-): Promise<Room<M, P, Pub, Pres>>
+  ...args: OptionsArgument<GetOrCreateOptions<M> & { schema?: SchemaOptions<RoomSchema<P, Pub, Pres>, S> }>
+): Promise<Room<M, SchemaValue<P, S['meta']>, SchemaValue<Pub, S['message']>, SchemaValue<Pres, S['presence']>>>
 async function getOrCreate(this: CheckedByTypes | undefined, id: string, options?: GetOrCreateOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
   const normalized = normalizeRoomOptions(roomOptions, this?.[CHECKED_BY_TYPES])

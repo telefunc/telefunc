@@ -36,6 +36,7 @@ import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { checkMessage, rejectValidationError } from '../../../node/server/shield/checkMessage.js'
 import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
+import type { SchemaOptions, SchemaValue } from '../../../node/server/shield/schema/StandardSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
@@ -155,14 +156,16 @@ type Attachment =
   | { tag: 'retained'; mux: ChannelMux; replay: ServerReplay }
   | { tag: 'released' }
 
-type ChannelOptions<In = unknown, Out = unknown> = {
+type ChannelOptions<In = unknown, Out = unknown, S = unknown> = {
   ack?: boolean
   id?: string
   /** Synchronous schemas for messages in each direction. Both run on the server. */
-  schema?: {
-    fromPage?: MessageSchema<In>
-    fromServer?: MessageSchema<Out>
-  }
+  schema?: SchemaOptions<ChannelSchema<In, Out>, S>
+}
+
+type ChannelSchema<In = unknown, Out = unknown> = {
+  fromPage?: MessageSchema<In>
+  fromServer?: MessageSchema<Out>
 }
 
 type PublishAckReqFrame = Extract<
@@ -1454,19 +1457,15 @@ type Channel<ClientToServer = unknown, ServerToClient = unknown, TDefault extend
 // `Channel` interface so internal `_method` members are hidden, and so the third generic
 // `TDefault` is inferred from `opts.ack` (gives `send()` the right ack-aware return type).
 const Channel = ServerChannel as unknown as {
-  new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts?: ChannelOptions<ClientToServer, ServerToClient> & {
-      ack?: false
-    },
-  ): Channel<ClientToServer, ServerToClient, false>
-  new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts: ChannelOptions<ClientToServer, ServerToClient> & {
-      ack: true
-    },
-  ): Channel<ClientToServer, ServerToClient, true>
-  new <ClientToServer = unknown, ServerToClient = unknown>(
-    opts?: ChannelOptions<ClientToServer, ServerToClient>,
-  ): Channel<ClientToServer, ServerToClient, false>
+  new <In = unknown, Out = unknown, S extends ChannelSchema = {}>(
+    opts?: ChannelOptions<In, Out, S> & { ack?: false },
+  ): Channel<SchemaValue<In, S['fromPage']>, SchemaValue<Out, S['fromServer']>, false>
+  new <In = unknown, Out = unknown, S extends ChannelSchema = {}>(
+    opts: ChannelOptions<In, Out, S> & { ack: true },
+  ): Channel<SchemaValue<In, S['fromPage']>, SchemaValue<Out, S['fromServer']>, true>
+  new <In = unknown, Out = unknown, S extends ChannelSchema = {}>(
+    opts?: ChannelOptions<In, Out, S>,
+  ): Channel<SchemaValue<In, S['fromPage']>, SchemaValue<Out, S['fromServer']>, false>
 }
 
 /** Settles a send that waited for room with the outcome of making it. */

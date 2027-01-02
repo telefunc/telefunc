@@ -1,4 +1,5 @@
-export type { StandardSchemaV1, ShieldArg, SchemaFor, InferInputs, InferOutput, InferOutputs }
+export type { StandardSchemaV1, ShieldArg, SchemaFor, SchemaOptions, SchemaValue }
+export type { InferInputs, InferOutput, InferOutputs }
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -38,6 +39,10 @@ type ShieldArg = StandardSchemaV1 | FieldMap
 type FieldMap = { readonly [field: string]: ShieldArg; readonly [field: symbol]: never }
 
 type SchemaFor<T> = StandardSchemaV1<T, NoInfer<T>> | (FieldMap & { readonly [K in keyof T]: SchemaFor<T[K]> })
+
+type SchemaOptions<Shape, S> = Shape & S & Record<Exclude<keyof S, keyof Shape>, never>
+// Only an inferred field map makes keys accepting undefined optional.
+type SchemaValue<T, S> = S extends FieldMap ? InferOutput<S> : T
 
 type Infer<Arg, Side extends 'input' | 'output'> = Arg extends StandardSchemaV1
   ? NonNullable<Arg['~standard']['types']>[Side]

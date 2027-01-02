@@ -24,6 +24,7 @@ import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd
 import { assertFitsPage, passesPage } from './ServerChannel.js'
 import { checkMessage, rejectValidationError } from '../../../node/server/shield/checkMessage.js'
 import { ownSchema } from '../../../node/server/shield/schema/assertSchema.js'
+import type { SchemaValue } from '../../../node/server/shield/schema/StandardSchema.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
@@ -410,14 +411,14 @@ function assertPublishFitsPage(payload: string | Uint8Array): void {
   }
 }
 
-type BroadcastChannelOptions<T = unknown> = {
+type BroadcastChannelOptions<T = unknown, S = unknown> = {
   key: string
   /** A synchronous schema for messages published by the server or the page. */
-  schema?: { message: MessageSchema<T> }
+  schema?: { message: MessageSchema<T> & S }
 }
 
 const BroadcastChannel = ServerBroadcast as {
-  new <T = unknown>(opts: BroadcastChannelOptions<T>): BroadcastChannel<T>
+  new <T = unknown, S = unknown>(opts: BroadcastChannelOptions<T, S>): BroadcastChannel<SchemaValue<T, S>>
 }
 
 const globalObject = getGlobalObject('wire-protocol/channel/server/ServerBroadcast.ts', {

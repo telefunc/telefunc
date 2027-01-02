@@ -56,7 +56,9 @@ function functionTypes() {
 
 function schemaTypes() {
   const { string, number } = shield.type
-  const notices = new BroadcastChannel({ key: 'notices', schema: { message: { text: string } } })
+  const message = { text: string, author: shield.type.optional(string) }
+  const notices = new BroadcastChannel({ key: 'notices', schema: { message } })
+  void notices.publish({ text: 'hello' })
   // @ts-expect-error The schema requires a string.
   void notices.publish({ text: 1 })
   // @ts-expect-error The schema must match the declared type.
