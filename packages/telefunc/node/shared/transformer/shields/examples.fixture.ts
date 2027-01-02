@@ -59,6 +59,13 @@ export function onCall<K extends keyof User, T extends User>(key: K, value: User
     ],
   },
   {
+    name: 'a value or null for a key of combined types',
+    code: `type User = { id: number } & ({ name: string } | { name: string; nick: string })
+export function onCall<K extends keyof User>(key: K, value: User[K] | null) {}`,
+    accepted: ["'id', 1", "'id', null", "'name', 'a'"],
+    refused: ["'id', 'a'", "'name', 1"],
+  },
+  {
     name: 'types that extend Map and Set',
     code: `interface Groups<V> extends Map<V, V[]> {}
 class Ids extends Set<number> {}

@@ -75,18 +75,17 @@ class FunctionReader {
     return Promise.all(refs)
   }
 
-  /** `User[K]` with a separate argument of type `K`. */
+  /** `User[K]`, or `User[K] | null`, with a separate argument of type `K`. */
   private async readIndexed(type: Type, keys: (number | undefined)[], at: At, optional: boolean) {
-    if (type.isUnionType()) {
-      const members = await type.getTypes()
-      const values = members.filter((member) => (member.flags & TypeFlags.Undefined) === 0)
-      if (values.length !== 1) return
-      type = getAt(values, 0)
-      optional = true
-    }
-    if (type.isSubstitutionType()) type = await type.getBaseType()
-    if (!type.isIndexedAccessType()) return
-    const index = await type.getIndexType()
+    let members: readonly Type[] = [type]
+    if (type.isUnionType()) members = await type.getTypes()
+    const dependent = members.filter((member) => member.isIndexedAccessType() || member.isSubstitutionType())
+    if (dependent.length !== 1) return
+    let indexed: Type = getAt(dependent, 0)
+    const others = members.filter((member) => member !== indexed)
+    if (indexed.isSubstitutionType()) indexed = await indexed.getBaseType()
+    if (!indexed.isIndexedAccessType()) return
+    const index = await indexed.getIndexType()
     if (!index.isTypeParameter()) return
     const key = keys.indexOf(index.id)
     if (key < 0 || key !== keys.lastIndexOf(index.id)) return
@@ -97,18 +96,18 @@ class FunctionReader {
       if (!member.isStringLiteralType() && !member.isNumberLiteralType()) return
       names.add(String(member.value))
     }
-    const object = await type.getObjectType()
-    if (!object.isObjectType()) return
+    const object = await indexed.getObjectType()
     const { checker } = this.program
     const properties = await checker.getPropertiesOfType(object)
     const fields = properties.filter((property) => names.has(property.name))
     if (fields.length !== names.size) return
     this.found.addFiles(fields)
     const types = await checker.getTypeOfSymbol(fields)
+    const otherRefs = await Promise.all(others.map((other) => this.found.add(other, at)))
+    if (optional) otherRefs.push('undefined')
     const refs = fields.map(async ({ name }, i): Promise<[string, Ref]> => {
       const ref = await this.found.add(getAt(types, i), at)
-      if (optional) return [name, this.found.addUnion([ref, 'undefined'], at)]
-      return [name, ref]
+      return [name, this.found.addUnion([ref, ...otherRefs], at)]
     })
     return { key, fields: Object.fromEntries(await Promise.all(refs)) }
   }
