@@ -53,8 +53,10 @@ class FunctionReader {
   private async readFirst(parameters: readonly Symbol[], at: At): Promise<Argument[]> {
     if (parameters.length === 0) return []
     const { checker, declarations } = this.program
-    const types = await checker.getTypeOfSymbol(parameters)
-    const defaults = await Promise.all(parameters.map((parameter) => declarations.hasDefault(parameter)))
+    const [types, defaults] = await Promise.all([
+      checker.getTypeOfSymbol(parameters),
+      Promise.all(parameters.map((parameter) => declarations.hasDefault(parameter))),
+    ])
     const keys = types.map((type, i) => {
       if (type.isTypeParameter() && defaults[i] === false) return type.id
     })
