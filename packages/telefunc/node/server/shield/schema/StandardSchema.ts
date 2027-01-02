@@ -1,4 +1,4 @@
-export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs }
+export type { StandardSchemaV1, ShieldArg, InferInput, InferInputs, InferOutput, InferOutputs }
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -42,11 +42,12 @@ type Infer<Arg, Side extends 'input' | 'output'> = Arg extends StandardSchemaV1
   : Arg extends FieldMap
     ? OptionalUndefined<{ -readonly [Field in keyof Arg]: Infer<Arg[Field], Side> }>
     : never
+type InferInput<Arg> = Infer<Arg, 'input'>
 type InferOutput<Arg> = Infer<Arg, 'output'>
 
 /** The parameters a caller passes: trailing ones whose schema accepts `undefined` are optional. */
 type InferInputs<Args extends readonly ShieldArg[]> = TrailingOptional<{
-  -readonly [I in keyof Args]: Infer<Args[I], 'input'>
+  -readonly [I in keyof Args]: InferInput<Args[I]>
 }>
 /** The parameters the telefunction receives: what the schemas parsed. */
 type InferOutputs<Args extends readonly ShieldArg[]> = { -readonly [I in keyof Args]: InferOutput<Args[I]> }

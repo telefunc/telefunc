@@ -16,6 +16,8 @@ import type {
   RoomGetOptions,
   RoomSchema,
   CheckedRoom,
+  MetaInput,
+  MessageInput,
   RoomInfo,
   RoomMeta,
   RoomOptions,
@@ -48,7 +50,8 @@ type Room<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-> = RoomInstance<M, P, Pub, Pres>
+  I = {},
+> = RoomInstance<M, P, Pub, Pres, I>
 
 type RoomStatic = {
   create: typeof create
@@ -125,18 +128,33 @@ async function getOrCreate(id: string, options?: GetOrCreateOptions): Promise<Ro
   return await withStatics((statics) => statics.getOrCreate(id, normalized, tail === true))
 }
 
-function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  room: Room<any, P, Pub, Pres> | string,
-  options: UniqueJoinOptions<P, 'replace'>,
-): Promise<LocalParticipant<P, Pub, Pres>>
-function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  room: Room<any, P, Pub, Pres> | string,
-  options: UniqueJoinOptions<P>,
-): Promise<LocalParticipant<P, Pub, Pres> | null>
-function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  room: Room<any, P, Pub, Pres> | string,
-  ...args: OptionsArgument<JoinOptions<P>>
-): Promise<LocalParticipant<P, Pub, Pres>>
+function join<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+  I = {},
+>(
+  room: Room<any, P, Pub, Pres, I> | string,
+  options: UniqueJoinOptions<MetaInput<I, P>, 'replace'>,
+): Promise<LocalParticipant<P, Pub, Pres, I>>
+function join<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+  I = {},
+>(
+  room: Room<any, P, Pub, Pres, I> | string,
+  options: UniqueJoinOptions<MetaInput<I, P>>,
+): Promise<LocalParticipant<P, Pub, Pres, I> | null>
+function join<
+  P extends ParticipantMeta = ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+  I = {},
+>(
+  room: Room<any, P, Pub, Pres, I> | string,
+  ...args: OptionsArgument<JoinOptions<MetaInput<I, P>>>
+): Promise<LocalParticipant<P, Pub, Pres, I>>
 async function join(room: RoomOrId, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)
   return await withStatics((statics) => statics.join(room, normalized))
@@ -165,7 +183,10 @@ async function removeParticipant(room: RoomOrId, target: ParticipantRef & { reas
 
 /** Not awaited, its failure leaves no unhandled rejection, as `Broadcast.publish()`'s: Redis can
  *  be away. So does `send()`'s. */
-function publish<Pub>(room: Room<any, any, Pub, any> | string, data: NoInfer<Pub>): Promise<RoomSendReceipt> {
+function publish<Pub, I = {}>(
+  room: Room<any, any, Pub, any, I> | string,
+  data: NoInfer<MessageInput<I, Pub>>,
+): Promise<RoomSendReceipt> {
   return markHandled(publishOwned(room, data))
 }
 async function publishOwned(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
@@ -210,7 +231,8 @@ function allow<
   P extends ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(room: Room<M, P, Pub, Pres>, permissions: RoomPermissions<P, Pres>): void
+  I = {},
+>(room: Room<M, P, Pub, Pres, I>, permissions: RoomPermissions<P, Pres>): void
 function allow(room: Room, permissions: RoomPermissions): void {
   const server = loadedRoomServer()
   // Only Room's server code makes a room.
@@ -228,9 +250,13 @@ function host<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
   H extends ParticipantMeta = ParticipantMeta,
+  I = {},
 >(
-  room: Room<M, P, Pub, Pres>,
-  run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<Partial<H>, Pub, Pres>) => StopHost | Promise<StopHost>,
+  room: Room<M, P, Pub, Pres, I>,
+  run: (
+    room: Room<M, P, Pub, Pres, I>,
+    host: LocalParticipant<Partial<H>, Pub, Pres, Omit<I, 'meta'>>,
+  ) => StopHost | Promise<StopHost>,
 ): Promise<RemoteParticipant<Partial<H>, Pub, Pres>>
 async function host(
   room: Room,
