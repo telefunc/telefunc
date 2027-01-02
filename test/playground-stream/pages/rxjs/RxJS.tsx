@@ -496,6 +496,9 @@ function RxJSDemo() {
           subjectArg.next('world')
           await new Promise((r) => setTimeout(r, 300))
           const subjectArgReceived = await argHandle.getReceived()
+          const reply = firstValueFrom(subjectArg)
+          await argHandle.send()
+          const serverReply = await reply
 
           // B: Subject as return — client sends on the server's returned Subject.
           const retHandle = await onShieldSubjectReturn()
@@ -515,7 +518,7 @@ function RxJSDemo() {
           })
           const observableArgReceived = await onShieldObservableArg(obsArg)
 
-          setResult(JSON.stringify({ subjectArgReceived, subjectReturnReceived, observableArgReceived }))
+          setResult(JSON.stringify({ subjectArgReceived, subjectReturnReceived, observableArgReceived, serverReply }))
         }}
       >
         Shield data-flow

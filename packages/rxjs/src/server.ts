@@ -23,8 +23,7 @@ import {
   type SubjectMessage,
 } from './shared.js'
 
-/** The type of what a page sends for a Subject or an Observable: `shield.read('next', value)` checks it. No value has
- *  the field: only the types are read, when the server is built. */
+/** The server checks each emission against the type of the Subject or Observable. */
 declare module 'rxjs' {
   interface Subject<T> {
     readonly [TELEFUNC_SHIELDS]: { next: T }
@@ -50,7 +49,6 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
-    // What the client emits on its Subject is untrusted: validate.
     return wireSourceSubject(subject, channel, context.shield)
   },
 }
@@ -62,12 +60,11 @@ const observableReplacer: ReplacerType<ObservableContract, ServerReplacerContext
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
-    return wireSourceObservable(observable, channel)
+    return wireSourceObservable(observable, channel, context.shield)
   },
 }
 
 // === Client→server revivers ===
-// What the client emits is untrusted: validate.
 
 const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,

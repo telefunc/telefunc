@@ -283,6 +283,7 @@ function testRxjs(lane: LaneView) {
       const result = await getResult('#rxjs-result')
       // A: Subject as arg — client sent 'hello', 12345 (invalid), 'world'.
       expect(result.subjectArgReceived).deep.equal(['hello', 'world'])
+      expect(result.serverReply).toBe('reply')
       // B: Subject as return — client sent 'foo', 999 (invalid), 'bar'.
       expect(result.subjectReturnReceived).deep.equal(['foo', 'bar'])
       // C: Observable as arg — client emitted 1, 'bad' (invalid), 2.
